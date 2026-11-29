@@ -46,8 +46,11 @@ const claims = JSON.parse(readFileSync(resolve(root, 'conformance/cts-claims.jso
 const rustClaimSets = claims.claim_sets?.filter((claimSet) => claimSet.implementation === 'aes-telex-rust-reference') ?? [];
 if (rustClaimSets.length !== 1) errors.push('Expected exactly one Rust CTS claim set');
 const [rustClaims] = rustClaimSets;
+const historicalRoot = process.env.AES_HISTORICAL_PROVIDER_ROOT;
 if (claims.source_revision === undefined) {
-  if (rustClaims?.implementation_version !== cargoVersion) {
+  if (historicalRoot) {
+    errors.push('CTS claims must name the historical source revision when a historical checkout is supplied');
+  } else if (rustClaims?.implementation_version !== cargoVersion) {
     errors.push('Rust CTS claim-set version must match the Rust package version');
   }
 } else {
@@ -57,7 +60,9 @@ if (claims.source_revision === undefined) {
       || !rustClaims?.implementation_version) {
     errors.push('Historical Rust CTS claims require an implementation version and the historical CI source pin');
   }
-  const historicalRoot = process.env.AES_HISTORICAL_PROVIDER_ROOT;
+  if (!historicalRoot && process.argv.includes('--require-historical-provider')) {
+    errors.push('Set AES_HISTORICAL_PROVIDER_ROOT to verify the historical CTS claims');
+  }
   if (historicalRoot) {
     const historicalRevision = execFileSync('git', ['-C', historicalRoot, 'rev-parse', 'HEAD'], {
       encoding: 'utf8',
