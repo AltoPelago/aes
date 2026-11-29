@@ -98,6 +98,11 @@ jobs:
         with:
           toolchain: 1.93.1
 
+      - name: Verify historical Rust claim attribution
+        env:
+          AES_HISTORICAL_PROVIDER_ROOT: ${{ github.workspace }}/historical-provider
+        run: npm run precommit
+
       - name: Validate CTS claims
         env:
           AEONITE_CTS_ROOT: ${{ github.workspace }}/aeonite-cts/cts

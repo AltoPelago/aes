@@ -83,10 +83,10 @@ Manual workflow dispatch verifies and packages the crate but never publishes.
 2. Ensure the claimed immutable snapshots are on `aeonite-org/aeonite-cts`
    main.
 3. Update the Rust manifest version, `implementations/rust/Cargo.lock`, the Rust
-   fuzz lockfile, crate installation example, and
-   changelog. Advance the Rust CTS claim-set version only when the new package
-   qualifies for that published baseline in one reviewed pull request. The fuzz package itself remains
-   private at `0.0.0`; only its local provider lock entry advances.
+   fuzz lockfile, crate installation example, and changelog in one reviewed pull
+   request. Advance the Rust CTS claim-set version only when the new package
+   qualifies for that published baseline. The fuzz package stays private at
+   `0.0.0`; only its local provider lock entry advances.
 4. Run `npm run public:check` with `AEONITE_CTS_ROOT` pointing to that CTS
    checkout.
 5. Run `npm run package:rust` and inspect the packaged file list. Only the Rust

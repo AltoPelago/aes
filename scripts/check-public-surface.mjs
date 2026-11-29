@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,6 +54,20 @@ if (claims.source_revision === undefined) {
       || !ci.includes(`ref: ${claims.source_revision}\n          path: historical-provider\n`)
       || !rustClaims?.implementation_version) {
     errors.push('Historical Rust CTS claims require an implementation version and the historical CI source pin');
+  }
+  const historicalRoot = process.env.AES_HISTORICAL_PROVIDER_ROOT;
+  if (historicalRoot) {
+    const historicalRevision = execFileSync('git', ['-C', historicalRoot, 'rev-parse', 'HEAD'], {
+      encoding: 'utf8',
+    }).trim();
+    const historicalCargo = readFileSync(resolve(historicalRoot, 'implementations/rust/Cargo.toml'), 'utf8');
+    const historicalVersion = historicalCargo.match(/^version = "([^"]+)"$/mu)?.[1];
+    if (historicalRevision !== claims.source_revision) {
+      errors.push('Historical CTS claims must identify the provider checkout used by CI');
+    }
+    if (!historicalVersion || rustClaims?.implementation_version !== historicalVersion) {
+      errors.push('Historical Rust CTS claim-set version must match the pinned provider package version');
+    }
   }
 }
 
