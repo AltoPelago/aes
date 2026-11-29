@@ -4,6 +4,17 @@ Notable changes to the public AES reference repository are documented here.
 Contract versions, CTS snapshots, and implementation/package versions remain
 independent as described in [VERSIONING.md](./VERSIONING.md).
 
+## 0.4.0-rc.1 - 2026-11-30
+
+### Revised node model provider candidate
+
+- Tagged nodes carry intrinsic names and tags, direct indexed children, and
+  their own attributes through AES events, Telex and Film. Legacy node-head
+  carriers require migration before using this candidate.
+- The Rust package and private JavaScript reference run the frozen experimental
+  AES-events, Telex and Film snapshots. Published baseline claims stay with the
+  historical provider. The Film durable-writer gate remains in force.
+
 ## 0.3.2 - 2026-11-25
 
 ### Stable provider preparation

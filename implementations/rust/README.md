@@ -3,11 +3,11 @@
 This crate independently implements the published v1 `telex.aes` parsing,
 canonicalization, and AES profile validation.
 
-The prepared package version is0.3.2; publication is a separate signed-tag
+The prepared package version is 0.4.0-rc.1; publication is a separate signed-tag
 workflow. After that release is published, add it with:
 
 ```bash
-cargo add altopelago-aes-telex@0.3.2
+cargo add altopelago-aes-telex@=0.4.0-rc.1
 ```
 
 The package name is `altopelago-aes-telex`; Rust code imports its library as
@@ -134,7 +134,7 @@ this surface temporarily for local prototype compatibility.
 This checkout provides the tagged-node development mapping. The published
 crate at the historical provider pin claims all 128 operations in immutable
 `film-cts-v1-snapshot-0.4`. Current source is tested with the repository-local
-Film vectors and the shared tagged-node development manifests. The writer is
+Film vectors and the frozen tagged-node snapshot. The writer is
 available for conformance tooling and experimentation. Durable interchange
 requires the separate reader deployment and compatibility review gate.
 

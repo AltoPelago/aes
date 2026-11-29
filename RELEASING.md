@@ -9,7 +9,25 @@ package, `@altopelago/aeon-aes`, is released from the
 Package versions are independent of the AES event-contract, Telex wire-format,
 Film wire-format, and CTS snapshot versions. See [VERSIONING.md](./VERSIONING.md).
 
-## Current 0.3.2 stable preparation
+## 0.4.0-rc.1 candidate preparation
+
+The candidate uses the intrinsic tagged-node carrier and direct indexed content.
+The older node-head carrier requires migration. AES-events, Telex and Film
+retain their v1 identifiers under the frozen node model specification.
+
+The Rust and private JavaScript references run the frozen experimental
+AES-events (9), Telex (3) and Film (11) cases from CTS revision
+`62f077d40f4658b1870e2bec3b1bdc078d9bc829`. The signed-tag workflow repeats
+the Rust frozen checks before packaging. Historical public claims in
+`conformance/cts-claims.json` are tested against the published-contract source
+`f90ee2dea2d06b99ccadd96df716c2c27b203c21`.
+The Film durable-writer gate remains in force.
+
+After review and merge, use the signed `aes-telex/v0.4.0-rc.1` tag workflow.
+Verify the resulting exact registry artifact with a clean consumer before
+adopting it downstream.
+
+## Historical 0.3.2 stable preparation
 
 The 0.3.2-rc.1 provider is published, registry verified and accepted in the
 selected AEON 0.17.0 RC3 combination. Stable 0.3.2 changes release metadata only;
@@ -17,11 +35,8 @@ the merged empty ordinary-member/attribute fix, wire versions, API, limits and
 claim statuses are unchanged. Complete independent stable-delta QA, required
 source/CTS/package/main checks and actual stable registry consumers before adoption.
 
-Use the normal signed `aes-telex/v0.3.2` checked-main tag workflow after review
-and merge. A manual dispatch verifies/packages without publishing. Never retag
-or republish an immutable RC. The prior 0.3.1 declaration below is historical;
-Film durability restrictions remain unchanged. Newline/local-position work stays
-outside this cut.
+Version 0.3.2 was published through the signed `aes-telex/v0.3.2` checked-main
+tag workflow. The prior 0.3.1 declaration below is historical.
 
 ## Rust compatibility declaration
 
@@ -68,8 +83,9 @@ Manual workflow dispatch verifies and packages the crate but never publishes.
 2. Ensure the claimed immutable snapshots are on `aeonite-org/aeonite-cts`
    main.
 3. Update the Rust manifest version, `implementations/rust/Cargo.lock`, the Rust
-   fuzz lockfile, Rust CTS claim-set version, crate installation example, and
-   this changelog in one reviewed pull request. The fuzz package itself remains
+   fuzz lockfile, crate installation example, and
+   changelog. Advance the Rust CTS claim-set version only when the new package
+   qualifies for that published baseline in one reviewed pull request. The fuzz package itself remains
    private at `0.0.0`; only its local provider lock entry advances.
 4. Run `npm run public:check` with `AEONITE_CTS_ROOT` pointing to that CTS
    checkout.

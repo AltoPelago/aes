@@ -43,6 +43,14 @@ jobs:
           test "$tag_type" = "tag"
           gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_sha}" --jq '.verification.verified' | grep -qx true
 
+      - name: Checkout frozen node model CTS
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: aeonite-org/aeonite-cts
+          ref: 62f077d40f4658b1870e2bec3b1bdc078d9bc829
+          path: tagged-node-cts
+          persist-credentials: false
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
@@ -63,6 +71,11 @@ jobs:
 
       - name: Rust tests
         run: cargo test --locked --manifest-path implementations/rust/Cargo.toml
+
+      - name: Frozen node model carrier CTS
+        env:
+          AEONITE_CTS_ROOT: ${{ github.workspace }}/tagged-node-cts/cts
+        run: npm run test:conformance:rust:tagged-node
 
       - name: Package crate
         run: cargo package --locked --manifest-path implementations/rust/Cargo.toml
@@ -147,7 +160,28 @@ jobs:
               .expect("published crate should parse canonical Telex");
               assert_eq!(parsed.records.len(), 1);
 
+              let tagged = parse_telex(
+                  "telex.aes=1\n\npath=$.tag\nkind=NodeLiteral\ntag=tag\n\npath=$.tag[0]\nkind=StringLiteral\nvalue=child\n",
+              )
+              .expect("published crate should parse the intrinsic tag and direct content");
+              assert_eq!(tagged.records.len(), 2);
+              assert_eq!(tagged.records[0].get("tag"), Some("tag"));
+              assert_eq!(tagged.records[1].get("path"), Some("$.tag[0]"));
+              let tagged_stream = FilmStream {
+                  profile: tagged.profile,
+                  profile_explicit: tagged.profile_explicit,
+                  projection: tagged.projection,
+                  projection_explicit: tagged.projection_explicit,
+                  records: tagged.records,
+              };
               let film_limits = FilmLimits::default();
+              let telex_limits = TelexLimits::default();
+              let wire = encode_film_with_limits(&tagged_stream, &[], &film_limits, &telex_limits)
+                  .expect("published crate should encode tagged nodes");
+              let restored = decode_film_with_limits(&wire, &[], &film_limits, &telex_limits)
+                  .expect("published crate should decode tagged nodes");
+              assert_eq!(restored, tagged_stream);
+
               let depth_zero = TelexLimits {
                   max_generic_depth: 0,
                   ..TelexLimits::default()

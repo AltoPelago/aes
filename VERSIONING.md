@@ -77,7 +77,17 @@ SemVer. Incompatible contract or encoding changes independently require the
 new contract or wire-format version described above, even when the Rust API
 could represent the change without a SemVer-major release.
 
-## Coordinated0.3.2 provider candidate
+## Frozen revised node model candidate
+
+Provider `0.4.0-rc.1` follows the frozen experimental node model revision,
+which retains the v1 contract and encoding identifiers for this cut. Intrinsic
+tag metadata and direct indexed content change the interpretation of node
+records. Use the CTS snapshot together with an exact provider version when
+selecting a compatible consumer. The v1 identifier alone cannot distinguish
+the node layouts. Published claims for the older layout refer to the historical
+source revision.
+
+## Historical 0.3.2 provider candidate
 
 The0.3.2-rc.1 Rust preparation carries the merged empty ordinary-member/attribute
 canonical-path fix for AEON0.17.0. Package prerelease metadata and the corresponding

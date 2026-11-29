@@ -41,10 +41,19 @@ if (!/^publish = \["crates-io"\]$/mu.test(cargo)) errors.push('Rust package must
 const cargoVersion = cargo.match(/^version = "([^"]+)"$/mu)?.[1];
 if (!cargoVersion || cargoVersion === '0.0.0') errors.push('Rust package must have a public SemVer version');
 
-const claimSets = JSON.parse(readFileSync(resolve(root, 'conformance/cts-claims.json'), 'utf8')).claim_sets;
-const rustClaims = claimSets?.find((claimSet) => claimSet.implementation === 'aes-telex-rust-reference');
-if (rustClaims?.implementation_version !== cargoVersion) {
-  errors.push('Rust CTS claim-set version must match the Rust package version');
+const claims = JSON.parse(readFileSync(resolve(root, 'conformance/cts-claims.json'), 'utf8'));
+const rustClaims = claims.claim_sets?.find((claimSet) => claimSet.implementation === 'aes-telex-rust-reference');
+if (claims.source_revision === undefined) {
+  if (rustClaims?.implementation_version !== cargoVersion) {
+    errors.push('Rust CTS claim-set version must match the Rust package version');
+  }
+} else {
+  const ci = readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8');
+  if (!/^[a-f0-9]{40}$/u.test(claims.source_revision)
+      || !ci.includes(`ref: ${claims.source_revision}\n          path: historical-provider\n`)
+      || !rustClaims?.implementation_version) {
+    errors.push('Historical Rust CTS claims require an implementation version and the historical CI source pin');
+  }
 }
 
 const license = readFileSync(resolve(root, 'LICENSE'), 'utf8');
