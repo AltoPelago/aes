@@ -20,15 +20,15 @@ if (!['javascript', 'rust'].includes(mode)) {
 
 const telexManifest = resolve(
   ctsRoot,
-  taggedNode ? 'telex/v1/telex-tagged-node-carrier-cts.v1.next.json' : 'telex/v1/telex-cts.v1.snapshot-0.2.json',
+  taggedNode ? 'telex/v1/telex-tagged-node-carrier-cts.v1.snapshot-0.2.json' : 'telex/v1/telex-cts.v1.snapshot-0.2.json',
 );
 const aesEventsManifest = resolve(
   ctsRoot,
-  taggedNode ? 'aes/v1/aes-events-tagged-node-carrier-cts.v1.next.json' : 'aes/v1/aes-events-cts.v1.snapshot-0.2.json',
+  taggedNode ? 'aes/v1/aes-events-tagged-node-carrier-cts.v1.snapshot-0.2.json' : 'aes/v1/aes-events-cts.v1.snapshot-0.2.json',
 );
 const filmManifest = resolve(
   ctsRoot,
-  taggedNode ? 'film/v1/film-tagged-node-carrier-cts.v1.next.json' : 'film/v1/film-cts.v1.snapshot-0.4.json',
+  taggedNode ? 'film/v1/film-tagged-node-carrier-cts.v1.snapshot-0.2.json' : 'film/v1/film-cts.v1.snapshot-0.4.json',
 );
 
 for (const manifest of [telexManifest, aesEventsManifest, filmManifest]) {

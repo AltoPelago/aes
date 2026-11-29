@@ -3,6 +3,7 @@
   "repository": "AltoPelago/aes",
   "cts_repository": "aeonite-org/aeonite-cts",
   "cts_protocol": "cts.protocol.v1",
+  "source_revision": "f90ee2dea2d06b99ccadd96df716c2c27b203c21",
   "claim_sets": [
     {
       "implementation": "aes-javascript-reference",

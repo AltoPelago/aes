@@ -1,13 +1,14 @@
 # Rust Telex reference implementation
 
-This crate independently implements the published v1 `telex.aes` parsing,
-canonicalization, and AES profile validation.
+The 0.4.0-rc.1 candidate parses and canonicalizes `telex.aes=1` and validates
+`aes.events.v1` with the frozen experimental tagged-node mapping. Node records
+carry an intrinsic tag and attach content directly at indexed paths. Migrate
+older node-head carriers before using this candidate.
 
-The prepared package version is0.3.2; publication is a separate signed-tag
-workflow. After that release is published, add it with:
+After the signed-tag workflow publishes the candidate, add the exact version:
 
 ```bash
-cargo add altopelago-aes-telex@0.3.2
+cargo add altopelago-aes-telex@=0.4.0-rc.1
 ```
 
 The package name is `altopelago-aes-telex`; Rust code imports its library as
@@ -20,7 +21,7 @@ datatype descriptors; numeric values belong in clarifiers and remain exact
 strings. `custom<1.0>` is invalid, while `list<custom[1.0]>` is valid.
 
 The historical published provider covers AES events 0.2, Telex 0.2, and Film
-0.4. This checkout uses the tagged-node development manifests. Historical Film
+0.4. This candidate uses the frozen tagged-node snapshots. Historical Film
 numeric-generic tag `02` can still appear in
 unvalidated physical views, but completed validation and validated writers
 reject it. `GenericArgument::NumberLiteral` and the structural descriptor
@@ -134,7 +135,7 @@ this surface temporarily for local prototype compatibility.
 This checkout provides the tagged-node development mapping. The published
 crate at the historical provider pin claims all 128 operations in immutable
 `film-cts-v1-snapshot-0.4`. Current source is tested with the repository-local
-Film vectors and the shared tagged-node development manifests. The writer is
+Film vectors and the frozen tagged-node snapshot. The writer is
 available for conformance tooling and experimentation. Durable interchange
 requires the separate reader deployment and compatibility review gate.
 
@@ -189,16 +190,13 @@ bounded local gate with `npm run fuzz:film`; continuing and corpus-management
 commands are documented in the repository's
 [`fuzz/README.md`](https://github.com/AltoPelago/aes/blob/main/implementations/rust/fuzz/README.md).
 
-## Stable empty-key provider preparation for AEON 0.17
+## Historical empty-key provider for AEON 0.17
 
-The0.3.2 preparation carries the merged ordinary-empty-member/attribute
-canonical-path fix. Published0.3.1 still rejects those paths; a newer sibling
+Version 0.3.2 carries the merged ordinary-empty-member/attribute
+canonical-path fix. Version 0.3.1 still rejects those paths; a newer sibling
 checkout is not registry equivalence. Empty members stay distinct from root and
 retain ordinary duplicate checks. Values, nonempty paths, transport tags and
 consumer limits are unchanged. No Film durable-writer enablement is implied.
 
-The RC provider is published and accepted in the selected combined release.
-Independent stable-delta QA, checked-main/tag gates, actual stable registry bytes
-and clean consumers are required before stable adoption. See the
-[release instructions](../../RELEASING.md). Newline/local-position work remains
-deferred to tentative AEON 0.17.1.
+See the [release instructions](https://github.com/AltoPelago/aes/blob/main/RELEASING.md)
+for the tagged-node candidate and the historical provider pin.

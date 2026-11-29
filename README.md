@@ -151,7 +151,8 @@ These shared checks require a checkout of
 `AEONITE_CTS_ROOT` to its `cts/` directory; the standard Aeonite family sibling
 layout is also detected automatically.
 
-Run the complete public-repository preflight with:
+Point `AES_HISTORICAL_PROVIDER_ROOT` to the historical provider checkout pinned
+in [Releasing](./RELEASING.md), then run the complete public-repository preflight:
 
 ```bash
 npm run public:check

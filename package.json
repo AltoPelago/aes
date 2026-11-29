@@ -47,7 +47,7 @@
     "test:conformance:rust:tagged-node": "node ./scripts/run-shared-conformance.mjs rust --tagged-node",
     "validate:cts-claims": "node ./scripts/validate-cts-claims.mjs",
     "precommit": "bash ./scripts/pre-commit-check.sh",
-    "public:check": "npm run precommit && npm test && npm run check:rust && npm run test:rust && npm run validate:cts-claims && npm run test:conformance:tagged-node && npm run test:conformance:rust:tagged-node"
+    "public:check": "npm run precommit -- --require-historical-provider && npm test && npm run check:rust && npm run test:rust && npm run validate:cts-claims && npm run test:conformance:tagged-node && npm run test:conformance:rust:tagged-node"
   },
   "license": "MIT"
 }

@@ -84,7 +84,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: aeonite-org/aeonite-cts
-          ref: 905db7b6dfecaab05d6d933cfcf3e6eef1f3038f
+          ref: 62f077d40f4658b1870e2bec3b1bdc078d9bc829
           path: tagged-node-cts
           persist-credentials: false
 
@@ -97,6 +97,11 @@ jobs:
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: 1.93.1
+
+      - name: Verify historical Rust claim attribution
+        env:
+          AES_HISTORICAL_PROVIDER_ROOT: ${{ github.workspace }}/historical-provider
+        run: npm run precommit
 
       - name: Validate CTS claims
         env:

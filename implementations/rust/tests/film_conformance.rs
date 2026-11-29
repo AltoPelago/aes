@@ -47,10 +47,13 @@ fn passes_selected_film_v1_vectors() {
             );
         }
     } else if manifest["meta"]["status"] == "experimental" {
-        assert!(manifest_path.to_string_lossy().ends_with(".next.json"));
         assert!(matches!(
             manifest["meta"]["snapshot_id"].as_str(),
-            Some("film-next-cts-v1-snapshot-0.1" | "film-tagged-node-carrier-cts-v1-snapshot-0.1")
+            Some(
+                "film-next-cts-v1-snapshot-0.1"
+                    | "film-tagged-node-carrier-cts-v1-snapshot-0.1"
+                    | "film-tagged-node-carrier-cts-v1-snapshot-0.2"
+            )
         ));
     } else {
         assert_eq!(manifest["meta"]["version"], "0.1.0-dev");

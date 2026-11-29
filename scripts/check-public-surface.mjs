@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,10 +42,41 @@ if (!/^publish = \["crates-io"\]$/mu.test(cargo)) errors.push('Rust package must
 const cargoVersion = cargo.match(/^version = "([^"]+)"$/mu)?.[1];
 if (!cargoVersion || cargoVersion === '0.0.0') errors.push('Rust package must have a public SemVer version');
 
-const claimSets = JSON.parse(readFileSync(resolve(root, 'conformance/cts-claims.json'), 'utf8')).claim_sets;
-const rustClaims = claimSets?.find((claimSet) => claimSet.implementation === 'aes-telex-rust-reference');
-if (rustClaims?.implementation_version !== cargoVersion) {
-  errors.push('Rust CTS claim-set version must match the Rust package version');
+const claims = JSON.parse(readFileSync(resolve(root, 'conformance/cts-claims.json'), 'utf8'));
+const rustClaimSets = claims.claim_sets?.filter((claimSet) => claimSet.implementation === 'aes-telex-rust-reference') ?? [];
+if (rustClaimSets.length !== 1) errors.push('Expected exactly one Rust CTS claim set');
+const [rustClaims] = rustClaimSets;
+const historicalRoot = process.env.AES_HISTORICAL_PROVIDER_ROOT;
+const requireHistorical = process.argv.includes('--require-historical-provider');
+if (requireHistorical && !historicalRoot) {
+  errors.push('Set AES_HISTORICAL_PROVIDER_ROOT to verify the historical CTS claims');
+}
+if (claims.source_revision === undefined) {
+  if (historicalRoot || requireHistorical) {
+    errors.push('CTS claims must name the historical source revision');
+  } else if (rustClaims?.implementation_version !== cargoVersion) {
+    errors.push('Rust CTS claim-set version must match the Rust package version');
+  }
+} else {
+  const ci = readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8');
+  if (!/^[a-f0-9]{40}$/u.test(claims.source_revision)
+      || !ci.includes(`ref: ${claims.source_revision}\n          path: historical-provider\n`)
+      || !rustClaims?.implementation_version) {
+    errors.push('Historical Rust CTS claims require an implementation version and the historical CI source pin');
+  }
+  if (historicalRoot) {
+    const git = (args) => execFileSync('git', ['--no-replace-objects', '-C', historicalRoot, ...args], { encoding: 'utf8' });
+    const historicalRevision = git(['rev-parse', 'HEAD']).trim();
+    if (historicalRevision === claims.source_revision) {
+      const historicalCargo = git(['show', `${historicalRevision}:implementations/rust/Cargo.toml`]);
+      const historicalVersion = historicalCargo.match(/^version = "([^"]+)"$/mu)?.[1];
+      if (!historicalVersion || rustClaims?.implementation_version !== historicalVersion) {
+        errors.push('Historical Rust CTS claim-set version must match the pinned provider package version');
+      }
+    } else {
+      errors.push('Historical CTS claims must identify the provider checkout used by CI');
+    }
+  }
 }
 
 const license = readFileSync(resolve(root, 'LICENSE'), 'utf8');
