@@ -47,9 +47,13 @@ const rustClaimSets = claims.claim_sets?.filter((claimSet) => claimSet.implement
 if (rustClaimSets.length !== 1) errors.push('Expected exactly one Rust CTS claim set');
 const [rustClaims] = rustClaimSets;
 const historicalRoot = process.env.AES_HISTORICAL_PROVIDER_ROOT;
+const requireHistorical = process.argv.includes('--require-historical-provider');
+if (requireHistorical && !historicalRoot) {
+  errors.push('Set AES_HISTORICAL_PROVIDER_ROOT to verify the historical CTS claims');
+}
 if (claims.source_revision === undefined) {
-  if (historicalRoot) {
-    errors.push('CTS claims must name the historical source revision when a historical checkout is supplied');
+  if (historicalRoot || requireHistorical) {
+    errors.push('CTS claims must name the historical source revision');
   } else if (rustClaims?.implementation_version !== cargoVersion) {
     errors.push('Rust CTS claim-set version must match the Rust package version');
   }
@@ -60,20 +64,17 @@ if (claims.source_revision === undefined) {
       || !rustClaims?.implementation_version) {
     errors.push('Historical Rust CTS claims require an implementation version and the historical CI source pin');
   }
-  if (!historicalRoot && process.argv.includes('--require-historical-provider')) {
-    errors.push('Set AES_HISTORICAL_PROVIDER_ROOT to verify the historical CTS claims');
-  }
   if (historicalRoot) {
-    const historicalRevision = execFileSync('git', ['-C', historicalRoot, 'rev-parse', 'HEAD'], {
-      encoding: 'utf8',
-    }).trim();
-    const historicalCargo = readFileSync(resolve(historicalRoot, 'implementations/rust/Cargo.toml'), 'utf8');
-    const historicalVersion = historicalCargo.match(/^version = "([^"]+)"$/mu)?.[1];
-    if (historicalRevision !== claims.source_revision) {
+    const git = (args) => execFileSync('git', ['-C', historicalRoot, ...args], { encoding: 'utf8' });
+    const historicalRevision = git(['rev-parse', 'HEAD']).trim();
+    if (historicalRevision === claims.source_revision) {
+      const historicalCargo = git(['show', `${historicalRevision}:implementations/rust/Cargo.toml`]);
+      const historicalVersion = historicalCargo.match(/^version = "([^"]+)"$/mu)?.[1];
+      if (!historicalVersion || rustClaims?.implementation_version !== historicalVersion) {
+        errors.push('Historical Rust CTS claim-set version must match the pinned provider package version');
+      }
+    } else {
       errors.push('Historical CTS claims must identify the provider checkout used by CI');
-    }
-    if (!historicalVersion || rustClaims?.implementation_version !== historicalVersion) {
-      errors.push('Historical Rust CTS claim-set version must match the pinned provider package version');
     }
   }
 }
