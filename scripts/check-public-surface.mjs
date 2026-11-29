@@ -65,7 +65,7 @@ if (claims.source_revision === undefined) {
     errors.push('Historical Rust CTS claims require an implementation version and the historical CI source pin');
   }
   if (historicalRoot) {
-    const git = (args) => execFileSync('git', ['-C', historicalRoot, ...args], { encoding: 'utf8' });
+    const git = (args) => execFileSync('git', ['--no-replace-objects', '-C', historicalRoot, ...args], { encoding: 'utf8' });
     const historicalRevision = git(['rev-parse', 'HEAD']).trim();
     if (historicalRevision === claims.source_revision) {
       const historicalCargo = git(['show', `${historicalRevision}:implementations/rust/Cargo.toml`]);
