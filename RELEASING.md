@@ -88,7 +88,8 @@ Manual workflow dispatch verifies and packages the crate but never publishes.
    qualifies for that published baseline. The fuzz package stays private at
    `0.0.0`; only its local provider lock entry advances.
 4. Run `npm run public:check` with `AEONITE_CTS_ROOT` pointing to that CTS
-   checkout.
+   checkout. To reproduce the CI claim-attribution check, set
+   `AES_HISTORICAL_PROVIDER_ROOT` to the pinned provider checkout above.
 5. Run `npm run package:rust` and inspect the packaged file list. Only the Rust
    sources, crate README, license, and Cargo metadata should ship.
 6. Merge the reviewed release commit to `main` and wait for GitHub Actions to

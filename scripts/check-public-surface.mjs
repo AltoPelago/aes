@@ -43,7 +43,9 @@ const cargoVersion = cargo.match(/^version = "([^"]+)"$/mu)?.[1];
 if (!cargoVersion || cargoVersion === '0.0.0') errors.push('Rust package must have a public SemVer version');
 
 const claims = JSON.parse(readFileSync(resolve(root, 'conformance/cts-claims.json'), 'utf8'));
-const rustClaims = claims.claim_sets?.find((claimSet) => claimSet.implementation === 'aes-telex-rust-reference');
+const rustClaimSets = claims.claim_sets?.filter((claimSet) => claimSet.implementation === 'aes-telex-rust-reference') ?? [];
+if (rustClaimSets.length !== 1) errors.push('Expected exactly one Rust CTS claim set');
+const [rustClaims] = rustClaimSets;
 if (claims.source_revision === undefined) {
   if (rustClaims?.implementation_version !== cargoVersion) {
     errors.push('Rust CTS claim-set version must match the Rust package version');
