@@ -3636,16 +3636,20 @@ fn validate_node_tag<R: RecordView>(
         && let Some(last) = details.last()
         && last.kind != Segment::Index
     {
-        let terminal = &path[details.parent_prefix_end().unwrap_or(1)..last.prefix_end];
-        let key = terminal.trim_start_matches(if last.kind == Segment::Attribute {
-            ".@."
+        let matches = if tag.is_empty() {
+            last.member_codepoints == Some(0)
         } else {
-            "."
-        });
-        let matches = if key.starts_with('[') {
-            decode_json_string(key, 1).is_ok_and(|(decoded, _)| decoded == tag)
-        } else {
-            key == tag
+            let terminal = &path[details.parent_prefix_end().unwrap_or(1)..last.prefix_end];
+            let key = terminal.trim_start_matches(if last.kind == Segment::Attribute {
+                ".@."
+            } else {
+                "."
+            });
+            if key.starts_with('[') {
+                decode_json_string(key, 1).is_ok_and(|(decoded, _)| decoded == tag)
+            } else {
+                key == tag
+            }
         };
         if !matches {
             diagnostics.push(
