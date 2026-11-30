@@ -4,6 +4,12 @@ Notable changes to the public AES reference repository are documented here.
 Contract versions, CTS snapshots, and implementation/package versions remain
 independent as described in [VERSIONING.md](./VERSIONING.md).
 
+## 0.4.1 - 2026-12-01
+
+- Accept a present empty intrinsic tag on a node in AES, Telex and Film. A
+  named node still requires its tag to equal the decoded key. Prepare the Rust
+  provider for AEON 0.18.1.
+
 ## 0.4.0 - 2026-11-30
 
 Prepare stable package metadata from the verified 0.4.0-rc.1 release.

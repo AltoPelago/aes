@@ -3612,14 +3612,11 @@ fn validate_node_tag<R: RecordView>(
         }
         return;
     }
-    let Some(tag) = tag.filter(|tag| !tag.is_empty()) else {
+    let Some(tag) = tag else {
         diagnostics.push(
-            Diagnostic::new(
-                "AES_INVALID_TAG",
-                "Kind 'NodeLiteral' requires a non-empty 'tag'",
-            )
-            .at_record(index, path)
-            .with_field("tag"),
+            Diagnostic::new("AES_INVALID_TAG", "Kind 'NodeLiteral' requires 'tag'")
+                .at_record(index, path)
+                .with_field("tag"),
         );
         return;
     };
