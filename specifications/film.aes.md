@@ -271,7 +271,8 @@ from `aes.events.v1`. Value bytes encode the canonical AES string payload for
 the selected kind. Film never substitutes a host-native representation.
 
 Truncated or invalid UTF-8 in a tag string fails Film syntax decoding. A
-well-framed empty tag reaches AES validation and is rejected there.
+well-framed zero-length string carries a present empty tag. Logical AES
+validation checks it against the decoded terminal key of a named node.
 
 The kind-dependent string is absent for `ObjectNode`, `ListNode`, and
 `TupleLiteral`. It maps to `tag` for a tagged `NodeLiteral` and to `value`

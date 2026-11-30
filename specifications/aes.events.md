@@ -337,9 +337,9 @@ to SANSA and downstream consumers.
 
 ### 5.4 Nodes
 
-A node is an ordered `NodeLiteral` container with a required nonempty Unicode
-scalar `tag`. No other kind carries a tag. The node's own datatype, identity,
-attributes, and provenance belong to that record. A named occurrence's tag
+A node is an ordered `NodeLiteral` container with a required Unicode-scalar
+string `tag`, which may be empty. Other kinds omit the tag field. The node's own
+datatype, identity, attributes, and provenance belong to that record. A named occurrence's tag
 equals the decoded terminal member or attribute key. An indexed occurrence
 retains an independent intrinsic tag. A node can have no children or one or
 more direct indexed children.
@@ -363,7 +363,9 @@ value=hello
 
 Portable AES paths are canonical SANSA data addresses. The document root `$`
 is not itself an event. Empty quoted member and attribute keys remain valid
-ordinary keys. A named node requires a nonempty tag.
+ordinary keys. A named node requires a tag equal to its decoded key, including
+the empty string. An indexed node also requires a tag and supplies it
+independently of its position.
 
 AEON source and emitted portable AES share member, attribute, and indexed
 paths. For `<tag("hello")>`, the node is at `$.tag` and its first child is at
@@ -677,7 +679,7 @@ Portable local diagnostics use these stable codes; prose is not normative:
 | `AES_DUPLICATE_IDENTITY` | complete stream repeats an identity |
 | `AES_MISSING_PARENT` | complete plane omits required ancestry |
 | `AES_INCOMPATIBLE_PARENT` | child segment is incompatible with parent kind |
-| `AES_INVALID_TAG` | node tag is missing, empty, malformed, or differs from the decoded named key |
+| `AES_INVALID_TAG` | node tag is missing, malformed, or differs from the decoded named key |
 | `AES_UNEXPECTED_TAG` | a recognized non-node kind carries a tag |
 
 ### 12.2 Source-backed audit diagnostics
