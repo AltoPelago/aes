@@ -1,14 +1,14 @@
 # Rust Telex reference implementation
 
-Version 0.4.0 parses and canonicalizes `telex.aes=1` and validates
-`aes.events.v1` with the frozen experimental tagged-node mapping. Node records
-carry an intrinsic tag and attach content directly at indexed paths. Migrate
-older node-head carriers before using this version.
+Version 0.4.1 prepares empty intrinsic node tags for AEON 0.18.1. Telex uses
+`tag=` and Film uses a zero-length tag field. Node records still require a
+tag and attach content directly at indexed paths. Migrate older node-head
+carriers before using this version.
 
-After the signed-tag workflow publishes 0.4.0, add the exact version:
+After the signed-tag workflow publishes 0.4.1, add the exact version:
 
 ```bash
-cargo add altopelago-aes-telex@=0.4.0
+cargo add altopelago-aes-telex@=0.4.1
 ```
 
 The package name is `altopelago-aes-telex`; Rust code imports its library as

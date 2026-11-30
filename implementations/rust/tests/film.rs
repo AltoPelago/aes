@@ -39,6 +39,31 @@ fn tagged_nodes_survive_full_and_experimental_compact_carriers() {
 }
 
 #[test]
+fn empty_intrinsic_tags_survive_telex_and_film() {
+    let telex = concat!(
+        "telex.aes=1\n\npath=$.[\"\"]\nkind=NodeLiteral\ntag=\n",
+        "\npath=$.[\"\"][0]\nkind=NodeLiteral\ntag=\n",
+    );
+    let film = telex_to_film(telex, &[]).expect("empty tags must encode");
+    let stream = decode_film(&film, &[]).expect("empty tags must decode");
+    assert_eq!(stream.records[0].get("tag"), Some(""));
+    assert_eq!(stream.records[1].get("tag"), Some(""));
+    assert_eq!(
+        film_to_telex(&film, &[]).expect("empty tags must transcode"),
+        telex
+    );
+    for invalid in [
+        "telex.aes=1\n\npath=$.node\nkind=NodeLiteral\ntag=\n",
+        "telex.aes=1\n\npath=$.[\"\"]\nkind=NodeLiteral\n",
+    ] {
+        let error = telex_to_film(invalid, &[]).expect_err("invalid tags must fail");
+        assert_eq!(error.code, "FILM_AES_INVALID");
+        assert_eq!(error.diagnostics.len(), 1);
+        assert_eq!(error.diagnostics[0].code, "AES_INVALID_TAG");
+    }
+}
+
+#[test]
 fn film_default_empty_stream_has_exact_bytes() {
     let stream = FilmStream {
         profile: COMPLETE_AES_PROFILE.to_owned(),
