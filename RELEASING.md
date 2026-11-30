@@ -9,6 +9,14 @@ package, `@altopelago/aeon-aes`, is released from the
 Package versions are independent of the AES event-contract, Telex wire-format,
 Film wire-format, and CTS snapshot versions. See [VERSIONING.md](./VERSIONING.md).
 
+## 0.4.0 stable preparation
+
+The exact 0.4.0-rc.1 registry release qualified the revised node model.
+Stable preparation retains the frozen CTS selections, experimental claim
+status and compatibility boundaries. After independent review and merge,
+publish from checked main using signed tags `aes-telex/v0.4.0`, then verify the exact
+stable artifacts in clean registry consumers before downstream adoption.
+
 ## 0.4.0-rc.1 candidate preparation
 
 The candidate uses the intrinsic tagged-node carrier and direct indexed content.

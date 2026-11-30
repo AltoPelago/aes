@@ -1,14 +1,14 @@
 # Rust Telex reference implementation
 
-The 0.4.0-rc.1 candidate parses and canonicalizes `telex.aes=1` and validates
+Version 0.4.0 parses and canonicalizes `telex.aes=1` and validates
 `aes.events.v1` with the frozen experimental tagged-node mapping. Node records
 carry an intrinsic tag and attach content directly at indexed paths. Migrate
-older node-head carriers before using this candidate.
+older node-head carriers before using this version.
 
-After the signed-tag workflow publishes the candidate, add the exact version:
+After the signed-tag workflow publishes 0.4.0, add the exact version:
 
 ```bash
-cargo add altopelago-aes-telex@=0.4.0-rc.1
+cargo add altopelago-aes-telex@=0.4.0
 ```
 
 The package name is `altopelago-aes-telex`; Rust code imports its library as
@@ -21,7 +21,7 @@ datatype descriptors; numeric values belong in clarifiers and remain exact
 strings. `custom<1.0>` is invalid, while `list<custom[1.0]>` is valid.
 
 The historical published provider covers AES events 0.2, Telex 0.2, and Film
-0.4. This candidate uses the frozen tagged-node snapshots. Historical Film
+0.4. Version 0.4.0 uses the frozen tagged-node snapshots. Historical Film
 numeric-generic tag `02` can still appear in
 unvalidated physical views, but completed validation and validated writers
 reject it. `GenericArgument::NumberLiteral` and the structural descriptor
@@ -199,4 +199,4 @@ retain ordinary duplicate checks. Values, nonempty paths, transport tags and
 consumer limits are unchanged. No Film durable-writer enablement is implied.
 
 See the [release instructions](https://github.com/AltoPelago/aes/blob/main/RELEASING.md)
-for the tagged-node candidate and the historical provider pin.
+for tagged-node qualification and the historical provider pin.
