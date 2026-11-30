@@ -1,6 +1,6 @@
 # Rust Telex reference implementation
 
-The 0.4.0-rc.1 candidate parses and canonicalizes `telex.aes=1` and validates
+The 0.4.0 candidate parses and canonicalizes `telex.aes=1` and validates
 `aes.events.v1` with the frozen experimental tagged-node mapping. Node records
 carry an intrinsic tag and attach content directly at indexed paths. Migrate
 older node-head carriers before using this candidate.
@@ -8,7 +8,7 @@ older node-head carriers before using this candidate.
 After the signed-tag workflow publishes the candidate, add the exact version:
 
 ```bash
-cargo add altopelago-aes-telex@=0.4.0-rc.1
+cargo add altopelago-aes-telex@=0.4.0
 ```
 
 The package name is `altopelago-aes-telex`; Rust code imports its library as
