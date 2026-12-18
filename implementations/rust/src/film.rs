@@ -24,6 +24,12 @@ const RECORD_IDENTITY: u8 = 0x04;
 const RECORD_ORIGIN: u8 = 0x08;
 const RECORD_SPAN: u8 = 0x10;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FilmLayout {
+    Legacy,
+    Tagged,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FilmLimits {
     pub max_input_bytes: usize,
@@ -508,6 +514,15 @@ pub fn decode_film_view_with_limits<'a>(
     film_limits: &FilmLimits,
     aes_limits: &TelexLimits,
 ) -> Result<FilmStreamView<'a>, FilmError> {
+    decode_film_view_with_layout(input, film_limits, aes_limits, FilmLayout::Tagged)
+}
+
+pub(crate) fn decode_film_view_with_layout<'a>(
+    input: &'a [u8],
+    film_limits: &FilmLimits,
+    aes_limits: &TelexLimits,
+    layout: FilmLayout,
+) -> Result<FilmStreamView<'a>, FilmError> {
     enforce_limit(
         "max_input_bytes",
         input.len(),
@@ -597,6 +612,7 @@ pub fn decode_film_view_with_limits<'a>(
             record_index,
             film_limits,
             aes_limits,
+            layout,
         )?);
     }
 
@@ -756,7 +772,7 @@ pub(crate) fn validate_stream_path_arena(
     film_validation_result(validation, offset)
 }
 
-fn film_validation_result(
+pub(crate) fn film_validation_result(
     validation: crate::ValidationResult,
     offset: usize,
 ) -> Result<(), FilmError> {
@@ -1189,13 +1205,14 @@ fn decode_record_view<'a>(
     record_index: usize,
     film_limits: &FilmLimits,
     aes_limits: &TelexLimits,
+    layout: FilmLayout,
 ) -> Result<FilmRecordView<'a>, FilmError> {
     let mut reader = Reader::new(payload, payload_offset, Some(record_index));
     let control = reader.read_byte("record-control")?;
     validate_record_control(control, payload_offset, record_index)?;
     let kind_offset = reader.absolute_position();
     let kind_code = reader.read_byte("kind")?;
-    let kind = decode_kind(kind_code, kind_offset, record_index)?;
+    let kind = decode_kind(kind_code, kind_offset, record_index, layout)?;
     let address_value = reader.read_str(film_limits, "address")?;
     let address = if control & RECORD_HEADER != 0 {
         FilmAddressView::Header(address_value)
@@ -1241,7 +1258,12 @@ pub(crate) fn decode_record_tail_view<'a>(
     aes_limits: &TelexLimits,
 ) -> Result<FilmRecordView<'a>, FilmError> {
     validate_record_control(prefix.control, prefix.control_offset, record_index)?;
-    let kind = decode_kind(prefix.kind_code, prefix.kind_offset, record_index)?;
+    let kind = decode_kind(
+        prefix.kind_code,
+        prefix.kind_offset,
+        record_index,
+        FilmLayout::Tagged,
+    )?;
     let address = if prefix.control & RECORD_HEADER != 0 {
         FilmAddressView::Header(prefix.address_value)
     } else {
@@ -1284,12 +1306,24 @@ fn validate_record_control(
     Ok(())
 }
 
+struct PhysicalKind {
+    name: &'static str,
+    payload_field: Option<&'static str>,
+}
+
 fn decode_kind(
     kind_code: u8,
     kind_offset: usize,
     record_index: usize,
-) -> Result<&'static str, FilmError> {
-    kind_name(kind_code).ok_or_else(|| {
+    layout: FilmLayout,
+) -> Result<PhysicalKind, FilmError> {
+    let name = match (layout, kind_code) {
+        (FilmLayout::Legacy, 0x14) => Some("NodeLiteral"),
+        (FilmLayout::Legacy, 0x15) => Some("NodeHead"),
+        (FilmLayout::Legacy, 0x19) => None,
+        _ => kind_name(kind_code),
+    }
+    .ok_or_else(|| {
         film_error(
             "FILM_INVALID_KIND",
             kind_offset,
@@ -1297,13 +1331,22 @@ fn decode_kind(
             "kind",
             "Unassigned Film v1 kind code",
         )
+    })?;
+    let payload_field = if layout == FilmLayout::Legacy && kind_code == 0x14 {
+        None
+    } else {
+        kind_payload_field(name)
+    };
+    Ok(PhysicalKind {
+        name,
+        payload_field,
     })
 }
 
 fn decode_record_remainder<'a>(
     mut reader: Reader<'a>,
     control: u8,
-    kind: &'static str,
+    kind: PhysicalKind,
     address: FilmAddressView<'a>,
     record_index: usize,
     film_limits: &FilmLimits,
@@ -1320,10 +1363,11 @@ fn decode_record_remainder<'a>(
     } else {
         None
     };
-    let payload = kind_payload_field(kind)
+    let payload = kind
+        .payload_field
         .map(|field| reader.read_str(film_limits, field))
         .transpose()?;
-    let (tag, value) = if kind == "NodeLiteral" {
+    let (tag, value) = if kind.payload_field == Some("tag") {
         (payload, None)
     } else {
         (None, payload)
@@ -1389,7 +1433,7 @@ fn decode_record_remainder<'a>(
 
     Ok(FilmRecordView {
         address,
-        kind,
+        kind: kind.name,
         datatype,
         identity,
         tag,

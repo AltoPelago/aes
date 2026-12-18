@@ -66,14 +66,91 @@ record provenance audit is complete.
 
 The Telex codec has no runtime dependencies. Portable integrity uses the
 `sha2` crate for SHA-256 rather than implementing a cryptographic primitive in
-this repository. `serde_json` is a test-only dependency used to load the
-language-neutral vectors from `conformance/`.
+this repository. `serde_json` is a development dependency used by the conformance tests and
+CTS adapter.
 
 Run the Rust vector suite with:
 
 ```bash
 cargo test --locked --manifest-path implementations/rust/Cargo.toml
 ```
+
+## Experimental header cutover reader
+
+The `header_cutover` module in this checkout reads Telex and Film under the
+[canonical AES header cutover candidate][cutover-spec]. Provide the input
+and route mapping revisions from trusted external context. Film also takes
+an independently pinned layout revision. The complete reader checks the
+chosen mapping and layout before interpreting header records.
+
+```rust
+use aes_telex::{TelexLimits, header_cutover};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let revised = header_cutover::REVISED_HEADER_MAPPING_REVISION;
+    let context = header_cutover::Context {
+        input_mapping_revision: Some(revised),
+        route_mapping_revision: Some(revised),
+        require_document_projection: true,
+    };
+    let read = header_cutover::read_telex(
+        "telex.aes=1\nprojection=aeon.document.v1\n\nheader=$.poem\nkind=ObjectNode\n",
+        &context,
+        &[],
+        &TelexLimits::default(),
+    )?;
+    assert_eq!(read.native_addresses, [r#"$.<"aeon">.poem"#]);
+    Ok(())
+}
+```
+
+The return value carries the accepted stream and its native addresses in
+record order. The separate header plane keeps a key distinct from an
+identically spelled body key. Use `header_cutover::read_film` for complete
+Film validation. `header_cutover::inspect_film_layout` returns a borrowed,
+provisional syntax view for the named kind table. Continue using the
+historically pinned provider for semantic admission of archived tagless
+node forms. Keep the out-of-band revision pins attached to read results
+stored or handed to another component.
+
+Existing Telex and Film APIs retain their current mapping. The cutover API
+covers reading, and the published POEM v1 binding retains its frozen mapping.
+ADTP remains on hold.
+
+Build the adapter from this repository root.
+
+```sh
+cargo build --locked --manifest-path implementations/rust/Cargo.toml \
+  --example header_cutover_reader_cts
+```
+
+From an [aeonite-cts checkout at the merged runner revision][reader-cts],
+set `AES_CHECKOUT` to this repository's absolute path and run the same
+reader subset as TypeScript.
+
+```sh
+python3 runners/run_aes_header_cutover.py \
+  --sut "'$AES_CHECKOUT/implementations/rust/target/debug/examples/header_cutover_reader_cts'" \
+  --case overlap-revised-literal-mode \
+  --case missing-input-mapping --case missing-route-mapping --case unknown-input-mapping \
+  --case legacy-input-revised-route-overlap --case revised-input-legacy-route-overlap \
+  --case legacy-rejects-revised-bare-address --case partial-body-complete-header \
+  --case partial-body-orphan-header-with-body-parent --case partial-body-allows-missing-body-parent \
+  --case duplicate-header --case late-header --case header-without-document-projection \
+  --case stale-tag-under-revised-address \
+  --case legacy-node-on-matching-layout --case legacy-node-on-other-layout \
+  --case tagged-node-on-matching-layout --case tagged-node-on-other-layout
+```
+
+This runs 18 selected cases in 24 adapter calls. The Rust integration tests
+also exercise the legacy overlap reader, whose full CTS case includes Film
+re-encoding. Source projection and writing, reprojection, migration evidence,
+and staged release require separate qualification.
+
+[cutover-spec]: https://github.com/aeonite-org/aeonite-specs/blob/197989f5f30a7181dd57f794f4ffdb96ea02a127/sources/aes/v1/aes-header-projection-cutover-v1.aeon
+[reader-cts]: https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f
+
+## Benchmarks
 
 Run the native bulk-operation benchmark with:
 
