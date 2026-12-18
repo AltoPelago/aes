@@ -3164,7 +3164,7 @@ pub(crate) fn validate_record_views_with_projection_and_limits<R: RecordView>(
         projection,
         registered_fields,
         limits,
-        header_cutover::HeaderMapping::Legacy,
+        None,
     )
 }
 
@@ -3174,7 +3174,7 @@ fn validate_record_views_for_header_mapping<R: RecordView>(
     projection: Option<&str>,
     registered_fields: &[&str],
     limits: &TelexLimits,
-    mapping: header_cutover::HeaderMapping,
+    mapping: Option<header_cutover::HeaderMapping>,
 ) -> ValidationResult {
     let mut diagnostics = Vec::new();
 
@@ -3283,7 +3283,7 @@ fn prepare_event_candidates<R: RecordView>(
     registered_fields: &[&str],
     limits: &TelexLimits,
     diagnostics: &mut Vec<Diagnostic>,
-    mapping: header_cutover::HeaderMapping,
+    mapping: Option<header_cutover::HeaderMapping>,
 ) -> Vec<EventCandidate> {
     let registered: HashSet<&str> = registered_fields.iter().copied().collect();
     let mut events = Vec::with_capacity(records.len());
@@ -3314,7 +3314,7 @@ fn prepare_event_candidates_into<R: RecordView>(
     body_seen: &mut bool,
     diagnostics: &mut Vec<Diagnostic>,
     events: &mut Vec<EventCandidate>,
-    mapping: header_cutover::HeaderMapping,
+    mapping: Option<header_cutover::HeaderMapping>,
 ) {
     for (offset, event) in records[start_index..].iter().enumerate() {
         let index = start_index + offset;
@@ -3337,11 +3337,23 @@ fn prepare_event_candidates_into<R: RecordView>(
                 Ok(()) => {
                     validate_datatype_string_limits(datatype, event, index, limits, diagnostics)
                 }
-                Err((code, message)) => diagnostics.push(
-                    Diagnostic::new(code, message)
-                        .at_record(index, address)
-                        .with_field("datatype"),
-                ),
+                Err((code, message)) => {
+                    diagnostics.push(
+                        Diagnostic::new(code, message)
+                            .at_record(index, address)
+                            .with_field("datatype"),
+                    );
+                    if mapping.is_none() {
+                        // Preserve the ordinary validator's secondary diagnostics.
+                        validate_datatype_string_limits(
+                            datatype,
+                            event,
+                            index,
+                            limits,
+                            diagnostics,
+                        );
+                    }
+                }
             }
         }
 
@@ -3469,10 +3481,10 @@ fn prepare_event_candidates_into<R: RecordView>(
                         Diagnostic::new(
                             "AES_INVALID_HEADER_PATH",
                             match mapping {
-                                header_cutover::HeaderMapping::Legacy => {
+                                None | Some(header_cutover::HeaderMapping::Legacy) => {
                                     "Header paths must begin with a quoted 'aeon:' member"
                                 }
-                                header_cutover::HeaderMapping::Revised => {
+                                Some(header_cutover::HeaderMapping::Revised) => {
                                     "Header paths must begin with a member"
                                 }
                             },
@@ -4700,7 +4712,7 @@ fn record_address<R: RecordView>(record: &R) -> Option<&str> {
 fn is_aeon_header_path(
     path: &str,
     details: &dyn PathDetailsView,
-    mapping: header_cutover::HeaderMapping,
+    mapping: Option<header_cutover::HeaderMapping>,
 ) -> bool {
     let Some(first_member) = details
         .first()
@@ -4708,7 +4720,7 @@ fn is_aeon_header_path(
     else {
         return false;
     };
-    if mapping == header_cutover::HeaderMapping::Revised {
+    if mapping == Some(header_cutover::HeaderMapping::Revised) {
         return true;
     }
     let first = &path[..first_member.prefix_end];

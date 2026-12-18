@@ -3,16 +3,17 @@
 //! Supply input and route commitments from trusted configuration. The bytes
 //! themselves do not identify which header mapping or Film layout applies.
 
-use std::{error::Error, fmt};
+use std::{collections::HashSet, error::Error, fmt};
 
 use crate::film::{
-    FilmError, FilmLayout, FilmLimits, FilmStream, FilmStreamView, decode_film_view_with_layout,
-    film_validation_result,
+    FilmError, FilmLayout, FilmLimits, FilmRecordView, FilmStream, FilmStreamView,
+    decode_film_view_with_layout, film_validation_result,
 };
 use crate::{
     AEON_DOCUMENT_PROJECTION, Diagnostic, ParsedTelex, TelexLimits, TelexRecord, TelexSyntaxError,
     ValidationResult, canonical_json_string, decode_json_string, limit_diagnostic,
-    parse_telex_with_limits, valid_bare_member, validate_record_views_for_header_mapping,
+    parse_telex_with_limits, record_address, valid_bare_member,
+    validate_record_views_for_header_mapping,
 };
 
 pub const LEGACY_HEADER_MAPPING_REVISION: &str = "7a38fe417835c107e5a0539062120fdccb379bff";
@@ -39,6 +40,27 @@ pub struct Context<'a> {
 pub struct Read<Stream> {
     pub stream: Stream,
     pub native_addresses: Vec<String>,
+}
+
+/// Provisional layout output. Semantic read methods require the cutover context.
+///
+/// ```compile_fail
+/// use aes_telex::{TelexLimits, film::FilmLimits, header_cutover};
+///
+/// let aes_limits = TelexLimits::default();
+/// let view = header_cutover::inspect_film_layout(
+///     &[], Some(header_cutover::TAGGED_FILM_LAYOUT_REVISION),
+///     &FilmLimits::default(), &aes_limits,
+/// ).expect("layout selection");
+/// let _validated = view.to_validated_owned(&[], &aes_limits);
+/// ```
+#[derive(Debug)]
+pub struct FilmLayoutInspection<'a> {
+    pub profile: &'a str,
+    pub profile_explicit: bool,
+    pub projection: Option<&'a str>,
+    pub projection_explicit: bool,
+    pub records: Vec<FilmRecordView<'a>>,
 }
 
 #[derive(Debug)]
@@ -163,24 +185,13 @@ fn validate(
     limits: &TelexLimits,
     mapping: HeaderMapping,
 ) -> ValidationResult {
-    if records.len() > limits.max_events {
-        return ValidationResult {
-            valid: false,
-            profile: profile.to_owned(),
-            diagnostics: vec![limit_diagnostic(
-                "max_events",
-                records.len(),
-                limits.max_events,
-            )],
-        };
-    }
     validate_record_views_for_header_mapping(
         records,
         profile,
         projection,
         registered_fields,
         limits,
-        mapping,
+        Some(mapping),
     )
 }
 
@@ -230,6 +241,51 @@ fn native_addresses(
         .collect()
 }
 
+fn validate_native_fields(records: &[TelexRecord], limits: &TelexLimits) -> Result<(), ReadError> {
+    if records.len() > limits.max_events {
+        return Err(ReadError::Aes(vec![limit_diagnostic(
+            "max_events",
+            records.len(),
+            limits.max_events,
+        )]));
+    }
+
+    let mut names = HashSet::new();
+    for (index, record) in records.iter().enumerate() {
+        let fields = record.fields();
+        if fields.len() > limits.max_fields_per_event {
+            return Err(ReadError::Aes(vec![
+                limit_diagnostic(
+                    "max_fields_per_event",
+                    fields.len(),
+                    limits.max_fields_per_event,
+                )
+                .at_record(index, None),
+            ]));
+        }
+        names.clear();
+        for (field, _) in fields {
+            let diagnostic = if matches!(field.as_str(), "generics" | "clarifiers") {
+                // TelexRecord stores these components in its typed descriptor.
+                Diagnostic::new(
+                    "AES_DATATYPE_COMPONENTS",
+                    "Datatype components must be structured",
+                )
+            } else if !names.insert(field.as_str()) {
+                Diagnostic::new("AES_INVALID_EVENT", "A record cannot repeat a field")
+            } else {
+                continue;
+            };
+            return Err(ReadError::Aes(vec![
+                diagnostic
+                    .at_record(index, record_address(record))
+                    .with_field(field),
+            ]));
+        }
+    }
+    Ok(())
+}
+
 /// Validate already-decoded records under an explicitly selected header mapping.
 pub fn validate_records(
     records: &[TelexRecord],
@@ -241,6 +297,7 @@ pub fn validate_records(
 ) -> Result<(), ReadError> {
     let selected = mapping(context)?;
     enforce_route_projection(context, projection)?;
+    validate_native_fields(records, limits)?;
     require_valid(validate(
         records,
         profile,
@@ -283,6 +340,22 @@ pub fn inspect_film_layout<'a>(
     pin: Option<&str>,
     film_limits: &FilmLimits,
     aes_limits: &TelexLimits,
+) -> Result<FilmLayoutInspection<'a>, ReadError> {
+    let view = decode_pinned_film(input, pin, film_limits, aes_limits)?;
+    Ok(FilmLayoutInspection {
+        profile: view.profile,
+        profile_explicit: view.profile_explicit,
+        projection: view.projection,
+        projection_explicit: view.projection_explicit,
+        records: view.records,
+    })
+}
+
+fn decode_pinned_film<'a>(
+    input: &'a [u8],
+    pin: Option<&str>,
+    film_limits: &FilmLimits,
+    aes_limits: &TelexLimits,
 ) -> Result<FilmStreamView<'a>, ReadError> {
     let layout = film_layout(pin)?;
     decode_film_view_with_layout(input, film_limits, aes_limits, layout).map_err(ReadError::Film)
@@ -298,7 +371,7 @@ pub fn read_film(
     aes_limits: &TelexLimits,
 ) -> Result<Read<FilmStream>, ReadError> {
     let selected = mapping(context)?;
-    let view = inspect_film_layout(input, film_layout_revision, film_limits, aes_limits)?;
+    let view = decode_pinned_film(input, film_layout_revision, film_limits, aes_limits)?;
     enforce_route_projection(context, view.projection)?;
     let stream = view.to_owned_unvalidated();
     let validation = validate(

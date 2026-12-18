@@ -415,4 +415,85 @@ fn enforces_tag_identity_event_count_and_datatype_guards() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].code, "AES_DATATYPE_LIMIT");
     assert_eq!(validate(build(1)).code(), "AES_LIMIT_EXCEEDED");
+
+    let legacy = aes_telex::validate_telex_records_with_projection_and_limits(
+        &[TelexRecord::with_datatype(
+            row(&[("header", r#"$.["aeon:poem"]"#), ("kind", "ObjectNode")])
+                .fields()
+                .to_vec(),
+            build(2).datatype().expect("test datatype").clone(),
+        )],
+        COMPLETE_AES_PROFILE,
+        PROJECTION,
+        &[],
+        &limits,
+    );
+    assert_eq!(
+        legacy
+            .diagnostics
+            .iter()
+            .map(|item| item.code)
+            .collect::<Vec<_>>(),
+        [
+            "AES_DATATYPE_LIMIT",
+            "AES_LIMIT_EXCEEDED",
+            "AES_LIMIT_EXCEEDED"
+        ],
+    );
+}
+
+#[test]
+fn logical_input_rejects_duplicate_fields_and_untyped_datatype_components() {
+    for (field, extra, code) in [
+        ("header", "$[0]", "AES_INVALID_EVENT"),
+        ("kind", "UnknownKind", "AES_INVALID_EVENT"),
+        ("generics", "junk", "AES_DATATYPE_COMPONENTS"),
+        ("clarifiers", "junk", "AES_DATATYPE_COMPONENTS"),
+    ] {
+        let record = row(&[("header", "$.poem"), ("kind", "ObjectNode"), (field, extra)]);
+        let error = logical(&[record], COMPLETE_AES_PROFILE).expect_err("malformed caller record");
+        assert_eq!(error.code(), code);
+        let ReadError::Aes(items) = error else {
+            panic!("expected AES diagnostic")
+        };
+        assert_eq!(items[0].field.as_deref(), Some(field));
+    }
+    for field in ["generics", "clarifiers"] {
+        let dropped = row(&[
+            ("header", "$.poem"),
+            ("kind", "NumberLiteral"),
+            ("value", "1"),
+            ("datatype", "int"),
+            (field, "junk"),
+        ]);
+        assert_eq!(
+            logical(&[dropped], COMPLETE_AES_PROFILE)
+                .expect_err("untyped component")
+                .code(),
+            "AES_DATATYPE_COMPONENTS"
+        );
+    }
+    let record = row(&[
+        ("header", "$.poem"),
+        ("kind", "ObjectNode"),
+        ("datatype", "object"),
+    ]);
+    logical(std::slice::from_ref(&record), COMPLETE_AES_PROFILE).expect("typed empty descriptor");
+    let narrow = TelexLimits {
+        max_fields_per_event: 2,
+        ..TelexLimits::default()
+    };
+    assert_eq!(
+        header_cutover::validate_records(
+            &[record],
+            &REVISED,
+            COMPLETE_AES_PROFILE,
+            PROJECTION,
+            &[],
+            &narrow,
+        )
+        .expect_err("native field cap")
+        .code(),
+        "AES_LIMIT_EXCEEDED"
+    );
 }

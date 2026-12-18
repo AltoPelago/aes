@@ -107,8 +107,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 The return value carries the accepted stream and its native addresses in
 record order. The separate header plane keeps a key distinct from an
 identically spelled body key. Use `header_cutover::read_film` for complete
-Film validation. `header_cutover::inspect_film_layout` returns a borrowed,
-provisional syntax view for the named kind table. Continue using the
+Film validation. `header_cutover::inspect_film_layout` returns borrowed provisional syntax
+for the named kind table. Complete reads require the explicit context in
+`header_cutover::read_film`. Continue using the
 historically pinned provider for semantic admission of archived tagless
 node forms. Keep the out-of-band revision pins attached to read results
 stored or handed to another component.
