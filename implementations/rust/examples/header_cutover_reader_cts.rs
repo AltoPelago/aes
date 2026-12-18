@@ -1,0 +1,227 @@
+//! One-shot cts.protocol.v1 adapter for the frozen experimental reader subset.
+
+use std::{
+    error::Error,
+    io::{self, Read as _},
+};
+
+use aes_telex::film::FilmLimits;
+use aes_telex::header_cutover::{self, Context, ReadError, TAGGED_FILM_LAYOUT_REVISION};
+use aes_telex::{ClarifierKind, DatatypeDescriptor, GenericArgument, TelexLimits, TelexRecord};
+use serde_json::{Map, Value, json};
+
+const ENVELOPE_LIMIT: u64 = 32_768;
+
+fn optional_str<'a>(fixture: &'a Value, key: &str) -> Result<Option<&'a str>, Box<dyn Error>> {
+    match fixture.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value)),
+        _ => Err(format!("{key} must be a string or null").into()),
+    }
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {
+    optional_str(value, key)?.ok_or_else(|| format!("Missing {key}").into())
+}
+
+fn film_bytes(value: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+    if !value.len().is_multiple_of(2) || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("Film wire must be contiguous hexadecimal bytes".into());
+    }
+    (0..value.len())
+        .step_by(2)
+        .map(|offset| u8::from_str_radix(&value[offset..offset + 2], 16).map_err(Into::into))
+        .collect()
+}
+
+fn descriptor_fields(descriptor: &DatatypeDescriptor) -> Map<String, Value> {
+    let generics = descriptor
+        .generics
+        .iter()
+        .map(|arg| match arg {
+            GenericArgument::Datatype(nested) => Value::Object(descriptor_fields(nested)),
+            GenericArgument::NumberLiteral(value) => {
+                json!({"kind": "NumberLiteral", "value": value})
+            }
+        })
+        .collect();
+    let clarifiers = descriptor
+        .clarifiers
+        .iter()
+        .map(|value| {
+            json!({
+                "kind": match value.kind {
+                    ClarifierKind::StringLiteral => "StringLiteral",
+                    ClarifierKind::NumberLiteral => "NumberLiteral",
+                },
+                "value": value.value,
+            })
+        })
+        .collect();
+    Map::from_iter([
+        ("datatype".to_owned(), json!(descriptor.datatype)),
+        ("generics".to_owned(), Value::Array(generics)),
+        ("clarifiers".to_owned(), Value::Array(clarifiers)),
+    ])
+}
+
+fn stream_json(
+    records: &[TelexRecord],
+    profile: &str,
+    profile_explicit: bool,
+    projection: Option<&str>,
+    projection_explicit: bool,
+) -> Value {
+    let records: Vec<_> = records
+        .iter()
+        .map(|record| {
+            let mut fields: Map<String, Value> = record
+                .fields()
+                .iter()
+                .map(|(key, value)| (key.clone(), json!(value)))
+                .collect();
+            if let Some(descriptor) = record.datatype() {
+                fields.extend(descriptor_fields(descriptor));
+            }
+            Value::Object(fields)
+        })
+        .collect();
+    json!({
+        "profile": profile, "profile_explicit": profile_explicit,
+        "projection": projection, "projection_explicit": projection_explicit,
+        "records": records,
+    })
+}
+
+fn report(result: Result<Value, ReadError>) -> Value {
+    match result {
+        Ok(result) => json!({"ok": true, "errors": [], "warnings": [], "result": result}),
+        Err(error) => json!({
+            "ok": false, "errors": [{"code": error.code(), "path": null, "span": null, "phase": null}],
+            "warnings": [], "result": {"stage": error.stage()},
+        }),
+    }
+}
+
+fn run(request: &Value) -> Result<Value, Box<dyn Error>> {
+    if text(request, "lane")? != "aes-header-cutover" {
+        return Err("Unsupported CTS lane".into());
+    }
+    let fixture = request.get("fixture").ok_or("Missing fixture")?;
+    let aes_limits = TelexLimits::default();
+    let film_limits = FilmLimits::default();
+    let operation = text(fixture, "operation")?;
+    let layout = optional_str(fixture, "film_layout_revision")?;
+    let outcome = match operation {
+        "admit-carriers" | "decode-carrier" => {
+            let (input_mapping_revision, route_mapping_revision) = if operation == "admit-carriers"
+            {
+                (
+                    optional_str(fixture, "input_mapping_revision")?,
+                    optional_str(fixture, "route_mapping_revision")?,
+                )
+            } else {
+                let pin = optional_str(fixture, "mapping_revision")?;
+                (pin, pin)
+            };
+            let context = Context {
+                input_mapping_revision,
+                route_mapping_revision,
+                require_document_projection: false,
+            };
+            let wire = text(fixture, "wire")?;
+            match text(fixture, "carrier")? {
+                "telex" => header_cutover::read_telex(wire, &context, &[], &aes_limits).map(|read| {
+                    json!({"native_addresses": read.native_addresses, "stream": stream_json(
+                        &read.stream.records, &read.stream.profile, read.stream.profile_explicit,
+                        read.stream.projection.as_deref(), read.stream.projection_explicit,
+                    )})
+                }),
+                "film_hex" => header_cutover::read_film(
+                    &film_bytes(wire)?, &context, layout, &[], &film_limits, &aes_limits,
+                ).map(|read| {
+                    json!({"native_addresses": read.native_addresses, "stream": stream_json(
+                        &read.stream.records, &read.stream.profile, read.stream.profile_explicit,
+                        read.stream.projection.as_deref(), read.stream.projection_explicit,
+                    )})
+                }),
+                _ => return Err("Unsupported carrier selector".into()),
+            }
+        }
+        "decode-film-layout" => {
+            let bytes = film_bytes(text(fixture, "wire")?)?;
+            header_cutover::inspect_film_layout(&bytes, layout, &film_limits, &aes_limits).map(
+                |view| {
+                    let records: Vec<_> = view
+                        .records
+                        .iter()
+                        .map(aes_telex::film::FilmRecordView::to_owned)
+                        .collect();
+                    json!({"stream": stream_json(&records, view.profile, view.profile_explicit,
+                    view.projection, view.projection_explicit)})
+                },
+            )
+        }
+        "validate-records" => {
+            if optional_str(fixture, "node_layout_revision")?
+                .is_some_and(|pin| pin != TAGGED_FILM_LAYOUT_REVISION)
+            {
+                return Ok(report(Err(ReadError::Context {
+                    code: "AES_COMPAT_UNSUPPORTED_CONTRACT",
+                    detail: "Unsupported logical node layout",
+                })));
+            }
+            let pin = optional_str(fixture, "mapping_revision")?;
+            let context = Context {
+                input_mapping_revision: pin,
+                route_mapping_revision: pin,
+                require_document_projection: false,
+            };
+            let rows = fixture["records"]
+                .as_array()
+                .ok_or("Expected records array")?;
+            let mut records = Vec::with_capacity(rows.len());
+            for row in rows {
+                // The logical validation controls in this reader subset have only
+                // textual fields. Reject other fixture shapes at the adapter boundary.
+                let fields = row
+                    .as_object()
+                    .ok_or("Expected record object")?
+                    .iter()
+                    .map(|(key, value)| {
+                        value
+                            .as_str()
+                            .map(|value| (key.clone(), value.to_owned()))
+                            .ok_or("Expected string record field")
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                records.push(TelexRecord::new(fields));
+            }
+            header_cutover::validate_records(
+                &records,
+                &context,
+                text(fixture, "profile")?,
+                optional_str(fixture, "projection")?,
+                &[],
+                &aes_limits,
+            )
+            .map(|()| json!({}))
+        }
+        _ => return Err(format!("Operation outside the reader scope: {operation}").into()),
+    };
+    Ok(report(outcome))
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut input = Vec::new();
+    io::stdin()
+        .lock()
+        .take(ENVELOPE_LIMIT + 1)
+        .read_to_end(&mut input)?;
+    if input.len() as u64 > ENVELOPE_LIMIT {
+        return Err("CTS envelope exceeds its byte allowance".into());
+    }
+    let response = run(&serde_json::from_slice(&input)?)?;
+    serde_json::to_writer(io::stdout().lock(), &response)?;
+    Ok(())
+}

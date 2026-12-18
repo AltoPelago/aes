@@ -180,6 +180,7 @@ impl SemanticAccumulator {
             &mut self.body_seen,
             &mut self.diagnostics,
             &mut self.events,
+            None,
         );
         Ok(())
     }
