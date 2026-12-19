@@ -161,6 +161,23 @@ fn report(result: Result<Value, ReadError>) -> Value {
     }
 }
 
+fn report_staged(
+    result: Result<header_cutover::StagedTelex, header_cutover::StagedWriteError>,
+) -> Value {
+    match result {
+        Ok(released) => json!({"ok": true, "errors": [], "warnings": [], "result": {
+            "released_bytes": released.released_bytes, "discard_staging": false,
+        }}),
+        Err(error) => json!({
+            "ok": false,
+            "errors": [{"code": error.code(), "path": null, "span": null, "phase": null}],
+            "warnings": [],
+            "result": {"stage": error.stage(), "released_bytes": error.released_bytes(),
+                "discard_staging": error.discard_staging()},
+        }),
+    }
+}
+
 fn run(request: &Value) -> Result<Value, Box<dyn Error>> {
     if text(request, "lane")? != "aes-header-cutover" {
         return Err("Unsupported CTS lane".into());
@@ -170,6 +187,25 @@ fn run(request: &Value) -> Result<Value, Box<dyn Error>> {
     let film_limits = FilmLimits::default();
     let operation = text(fixture, "operation")?;
     let layout = optional_str(fixture, "film_layout_revision")?;
+    if operation == "release-staged-transcode" {
+        if fixture["terminal_validation"] != true || fixture["provisional_output"] != true {
+            return Err("Unsupported staged output fixture mode".into());
+        }
+        let pin = optional_str(fixture, "mapping_revision")?;
+        let context = Context {
+            input_mapping_revision: pin,
+            route_mapping_revision: pin,
+            require_document_projection: false,
+        };
+        return Ok(report_staged(header_cutover::write_telex_staged(
+            &fixture_records(fixture)?,
+            &context,
+            Some(text(fixture, "profile")?),
+            optional_str(fixture, "projection")?,
+            &[],
+            &aes_limits,
+        )));
+    }
     let outcome = match operation {
         "encode-carrier" => {
             let pin = optional_str(fixture, "mapping_revision")?;

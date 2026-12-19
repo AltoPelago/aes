@@ -247,9 +247,8 @@ The native tests compare exact Telex and Film bytes for the overlapping legacy
 address and the revised header/body collision, then read both carriers under
 their selected pins. The experimental CTS `overlap-legacy-mode` case adds a
 canonical Film round trip. Together with the earlier reader and reprojection
-subset, Rust passes 22 of 33 candidate cases in 30 adapter calls. The other
-candidate cases still need source projection, migration-evidence admission, and
-staged output qualification. `stable_conformance_claim=false` remains in force.
+subset, Rust passes 22 of 33 candidate cases in 30 adapter calls before the
+staged output case below. `stable_conformance_claim=false` remains in force.
 
 From the pinned CTS checkout, run the additional case with the same `AES_CHECKOUT`
 used above:
@@ -259,6 +258,40 @@ python3 runners/run_aes_header_cutover.py \
   --sut "'$AES_CHECKOUT/implementations/rust/target/debug/examples/header_cutover_reader_cts'" \
   --case overlap-legacy-mode
 ```
+
+### Staged carrier release
+
+`header_cutover::write_telex_staged` and `write_film_staged` build a bounded
+provisional carrier in private memory, then validate the logical records and
+read back the **exact encoded bytes** under the trusted mapping and Film layout
+pins before returning them. The returned `released_bytes` is the carrier length.
+No provisional bytes are passed to an application sink. Callers publish the
+returned carrier only after success.
+
+If terminal validation fails after encoding, `StagedWriteError` reports the
+diagnostic `code()` and `stage()`, `staged_bytes=Some(length)`,
+`released_bytes()=0`, and `discard_staging()=true`. Provisional Film bytes are
+cleared before that error is returned. A pin, syntax, or carrier-limit failure
+before a complete provisional carrier has `staged_bytes=None` and
+`discard_staging()=false`. The original diagnostic remains in `cause`.
+
+Within the example above, after constructing `stream` and `context`:
+
+```rust
+let staged = header_cutover::write_telex_staged(
+    &stream.records, &context, Some("aes.complete.v1"),
+    Some("aeon.document.v1"), &[], &TelexLimits::default(),
+)?;
+assert_eq!(staged.released_bytes, staged.wire.len());
+// Publish staged.wire after this point.
+```
+
+The pinned experimental CTS `late-header-discards-staged-output` case verifies
+that a body record followed by a header record produces `AES_HEADER_ORDER`,
+zero released bytes, and discarded staging. With this case, Rust passes 23 of
+33 candidate cases in 31 adapter calls. Source projection and migration-evidence
+admission remain outside this Rust subset. This is an opt-in candidate API, not
+a default cutover or durable Film writer approval.
 
 [cutover-spec]: https://github.com/aeonite-org/aeonite-specs/blob/197989f5f30a7181dd57f794f4ffdb96ea02a127/sources/aes/v1/aes-header-projection-cutover-v1.aeon
 [reader-cts]: https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f
