@@ -12,7 +12,7 @@ use crate::film::{
 use crate::{
     AEON_DOCUMENT_PROJECTION, Diagnostic, ParsedTelex, TelexLimits, TelexRecord, TelexSyntaxError,
     ValidationResult, canonical_json_string, decode_json_string, limit_diagnostic,
-    parse_telex_with_limits, record_address, valid_bare_member,
+    parse_canonical_data_path, parse_telex_with_limits, record_address, valid_bare_member,
     validate_record_views_for_header_mapping,
 };
 
@@ -33,6 +33,13 @@ pub struct Context<'a> {
     pub input_mapping_revision: Option<&'a str>,
     pub route_mapping_revision: Option<&'a str>,
     pub require_document_projection: bool,
+}
+
+/// Explicit source and target mapping commitments for logical reprojection.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ReprojectionContext<'a> {
+    pub source_mapping_revision: Option<&'a str>,
+    pub target_mapping_revision: Option<&'a str>,
 }
 
 /// A fully validated reader result with native addresses in record order.
@@ -70,6 +77,7 @@ pub enum ReadError {
         detail: &'static str,
     },
     Aes(Vec<Diagnostic>),
+    Reprojection(Vec<Diagnostic>),
     Telex(TelexSyntaxError),
     Film(FilmError),
 }
@@ -80,6 +88,9 @@ impl ReadError {
         match self {
             Self::Context { code, .. } => code,
             Self::Aes(items) => items.first().map_or("AES_INVALID_EVENT", |item| item.code),
+            Self::Reprojection(items) => {
+                items.first().map_or("AES_INVALID_EVENT", |item| item.code)
+            }
             Self::Telex(error) => error.code,
             Self::Film(error) => error.code,
         }
@@ -90,6 +101,7 @@ impl ReadError {
         match self {
             Self::Context { .. } => "context",
             Self::Aes(_) => "aes",
+            Self::Reprojection(_) => "reprojection",
             Self::Telex(_) => "telex",
             Self::Film(error) if error.code == "FILM_AES_INVALID" => "aes",
             Self::Film(_) => "film",
@@ -101,7 +113,7 @@ impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Context { code, detail } => write!(f, "{code}: {detail}"),
-            Self::Aes(items) => match items.first() {
+            Self::Aes(items) | Self::Reprojection(items) => match items.first() {
                 Some(item) => write!(f, "{}: {}", item.code, item.message),
                 None => f.write_str("Portable AES validation failed"),
             },
@@ -306,6 +318,128 @@ pub fn validate_records(
         limits,
         selected,
     ))
+}
+
+fn reprojection_error(code: &'static str, detail: &'static str) -> ReadError {
+    ReadError::Reprojection(vec![Diagnostic::new(code, detail)])
+}
+
+fn reproject_record(
+    record: &TelexRecord,
+    source: HeaderMapping,
+    target: HeaderMapping,
+) -> Result<TelexRecord, ReadError> {
+    let Some(header) = record.get("header") else {
+        return Ok(record.clone());
+    };
+    // Source validation has already established a canonical first header member.
+    let details = parse_canonical_data_path(header).map_err(|_| {
+        reprojection_error("AES_INVALID_HEADER_PATH", "Invalid source header address")
+    })?;
+    let first = details.segments.first().ok_or_else(|| {
+        reprojection_error("AES_INVALID_HEADER_PATH", "Missing first header member")
+    })?;
+    let first_end = first.prefix_end;
+    let first_text = header.get(2..first_end).ok_or_else(|| {
+        reprojection_error("AES_INVALID_HEADER_PATH", "Invalid first header member")
+    })?;
+    let source_member = if first_text.starts_with('[') {
+        decode_json_string(header, 3)
+            .map_err(|_| {
+                reprojection_error("AES_INVALID_HEADER_PATH", "Invalid quoted header member")
+            })?
+            .0
+    } else {
+        first_text.to_owned()
+    };
+    let native_member = if source == HeaderMapping::Legacy {
+        source_member.strip_prefix("aeon:").ok_or_else(|| {
+            reprojection_error(
+                "AES_INVALID_HEADER_PATH",
+                "Legacy header lacks its synthetic prefix",
+            )
+        })?
+    } else {
+        &source_member
+    };
+    if target == HeaderMapping::Legacy && native_member.is_empty() {
+        return Err(reprojection_error(
+            "AES_COMPAT_UNREPRESENTABLE",
+            "An empty first header member cannot be represented in the legacy mapping",
+        ));
+    }
+    let target_member = if target == HeaderMapping::Legacy {
+        format!("aeon:{native_member}")
+    } else {
+        native_member.to_owned()
+    };
+    let first_rendered = if valid_bare_member(&target_member) {
+        target_member.clone()
+    } else {
+        format!("[{}]", canonical_json_string(&target_member))
+    };
+    let target_header = format!("$.{first_rendered}{}", &header[first_end..]);
+    let root_node = details.segments.len() == 1 && record.get("kind") == Some("NodeLiteral");
+    let mut projected = record.clone();
+    for (field, value) in &mut projected.fields {
+        if field == "header" {
+            *value = target_header.clone();
+        } else if root_node && field == "tag" {
+            *value = target_member.clone();
+        }
+    }
+    Ok(projected)
+}
+
+/// Validate under the source mapping, convert, then validate under the target.
+///
+/// Body records and source provenance are retained byte-for-byte. Applications
+/// must keep any `origin` and `span` attached to the same identified artifact.
+pub fn reproject_records(
+    records: &[TelexRecord],
+    context: &ReprojectionContext<'_>,
+    profile: &str,
+    projection: Option<&str>,
+    registered_fields: &[&str],
+    limits: &TelexLimits,
+) -> Result<Vec<TelexRecord>, ReadError> {
+    let source_context = Context {
+        input_mapping_revision: context.source_mapping_revision,
+        route_mapping_revision: context.source_mapping_revision,
+        require_document_projection: false,
+    };
+    let target_context = Context {
+        input_mapping_revision: context.target_mapping_revision,
+        route_mapping_revision: context.target_mapping_revision,
+        require_document_projection: false,
+    };
+    let source = mapping(&source_context)?;
+    let target = mapping(&target_context)?;
+    validate_records(
+        records,
+        &source_context,
+        profile,
+        projection,
+        registered_fields,
+        limits,
+    )?;
+    let projected: Vec<_> = records
+        .iter()
+        .map(|record| reproject_record(record, source, target))
+        .collect::<Result<_, _>>()?;
+    validate_records(
+        &projected,
+        &target_context,
+        profile,
+        projection,
+        registered_fields,
+        limits,
+    )
+    .map_err(|error| match error {
+        ReadError::Aes(diagnostics) => ReadError::Reprojection(diagnostics),
+        other => other,
+    })?;
+    Ok(projected)
 }
 
 /// Read and validate the complete Telex stream before returning native addresses.

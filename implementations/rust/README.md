@@ -115,8 +115,9 @@ node forms. Keep the out-of-band revision pins attached to read results
 stored or handed to another component.
 
 Existing Telex and Film APIs retain their current mapping. The cutover API
-covers reading, and the published POEM v1 binding retains its frozen mapping.
-ADTP remains on hold.
+covers reading and logical-record reprojection; it does not publish converted
+carrier bytes. The published POEM v1 binding retains its frozen mapping. ADTP
+remains on hold.
 
 Build the adapter from this repository root.
 
@@ -145,8 +146,54 @@ python3 runners/run_aes_header_cutover.py \
 
 This runs 18 selected cases in 24 adapter calls. The Rust integration tests
 also exercise the legacy overlap reader, whose full CTS case includes Film
-re-encoding. Source projection and writing, reprojection, migration evidence,
-and staged release require separate qualification.
+re-encoding.
+
+### Logical-record reprojection
+
+`header_cutover::reproject_records` takes trusted source and target mapping
+revisions. It validates the input under the source rule, converts the first
+header member and any named root `NodeLiteral` tag, then validates the complete
+result under the target rule. Body records and descendant tags are preserved.
+An empty first header member cannot be converted to the legacy mapping. Source
+validation failures retain the `aes` stage; target and unrepresentable failures
+use the `reprojection` stage. The caller remains responsible for associating
+retained `origin` and `span` fields with their original source artifact.
+
+```rust
+use aes_telex::{TelexLimits, TelexRecord, header_cutover};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let legacy_records = vec![TelexRecord::new(vec![
+        ("header".into(), "$.[\"aeon:poem\"]".into()),
+        ("kind".into(), "ObjectNode".into()),
+    ])];
+    let pins = header_cutover::ReprojectionContext {
+        source_mapping_revision: Some(header_cutover::LEGACY_HEADER_MAPPING_REVISION),
+        target_mapping_revision: Some(header_cutover::REVISED_HEADER_MAPPING_REVISION),
+    };
+    let converted = header_cutover::reproject_records(
+        &legacy_records, &pins, "aes.complete.v1", Some("aeon.document.v1"),
+        &[], &TelexLimits::default(),
+    )?;
+    assert_eq!(converted[0].get("header"), Some("$.poem"));
+    Ok(())
+}
+```
+
+The pinned experimental CTS reprojection subset runs these three cases:
+
+```sh
+python3 runners/run_aes_header_cutover.py \
+  --sut "'$AES_CHECKOUT/implementations/rust/target/debug/examples/header_cutover_reader_cts'" \
+  --case empty-header-unrepresentable-in-legacy \
+  --case reproject-tagged-nodes-forward \
+  --case reproject-tagged-nodes-reverse
+```
+
+Together with the reader subset, Rust passes 21 of 33 candidate cases in 27
+adapter calls. This remains experimental (`stable_conformance_claim=false`).
+Source projection and carrier writing, migration evidence, and staged release
+need separate qualification.
 
 [cutover-spec]: https://github.com/aeonite-org/aeonite-specs/blob/197989f5f30a7181dd57f794f4ffdb96ea02a127/sources/aes/v1/aes-header-projection-cutover-v1.aeon
 [reader-cts]: https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f
