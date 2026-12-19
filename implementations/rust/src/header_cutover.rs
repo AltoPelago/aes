@@ -1,4 +1,4 @@
-//! Opt-in reader for the experimental AES v1 header projection cutover.
+//! Opt-in reader and writer for the experimental AES v1 header projection cutover.
 //!
 //! Supply input and route commitments from trusted configuration. The bytes
 //! themselves do not identify which header mapping or Film layout applies.
@@ -7,11 +7,13 @@ use std::{collections::HashSet, error::Error, fmt};
 
 use crate::film::{
     FilmError, FilmLayout, FilmLimits, FilmRecordView, FilmStream, FilmStreamView,
-    decode_film_view_with_layout, film_validation_result,
+    decode_film_view_with_layout, encode_film_with_header_mapping_and_limits,
+    film_validation_result,
 };
 use crate::{
-    AEON_DOCUMENT_PROJECTION, Diagnostic, ParsedTelex, TelexLimits, TelexRecord, TelexSyntaxError,
-    ValidationResult, canonical_json_string, decode_json_string, limit_diagnostic,
+    AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, Diagnostic, ParsedTelex, TelexEncodeError,
+    TelexLimits, TelexRecord, TelexSyntaxError, ValidationResult, canonical_json_string,
+    decode_json_string, encode_telex_with_projection_and_limits, limit_diagnostic,
     parse_canonical_data_path, parse_telex_with_limits, record_address, valid_bare_member,
     validate_record_views_for_header_mapping,
 };
@@ -79,6 +81,7 @@ pub enum ReadError {
     Aes(Vec<Diagnostic>),
     Reprojection(Vec<Diagnostic>),
     Telex(TelexSyntaxError),
+    TelexEncode(TelexEncodeError),
     Film(FilmError),
 }
 
@@ -92,6 +95,7 @@ impl ReadError {
                 items.first().map_or("AES_INVALID_EVENT", |item| item.code)
             }
             Self::Telex(error) => error.code,
+            Self::TelexEncode(error) => error.code,
             Self::Film(error) => error.code,
         }
     }
@@ -103,6 +107,7 @@ impl ReadError {
             Self::Aes(_) => "aes",
             Self::Reprojection(_) => "reprojection",
             Self::Telex(_) => "telex",
+            Self::TelexEncode(_) => "telex",
             Self::Film(error) if error.code == "FILM_AES_INVALID" => "aes",
             Self::Film(_) => "film",
         }
@@ -118,6 +123,7 @@ impl fmt::Display for ReadError {
                 None => f.write_str("Portable AES validation failed"),
             },
             Self::Telex(error) => error.fmt(f),
+            Self::TelexEncode(error) => error.fmt(f),
             Self::Film(error) => error.fmt(f),
         }
     }
@@ -127,6 +133,7 @@ impl Error for ReadError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Telex(error) => Some(error),
+            Self::TelexEncode(error) => Some(error),
             Self::Film(error) => Some(error),
             _ => None,
         }
@@ -440,6 +447,63 @@ pub fn reproject_records(
         other => other,
     })?;
     Ok(projected)
+}
+
+/// Write canonical Telex from logical records under an explicit mapping.
+///
+/// The complete input is validated before any bytes are returned. `Some` profile
+/// and projection values are written as explicit declarations.
+pub fn write_telex(
+    records: &[TelexRecord],
+    context: &Context<'_>,
+    profile: Option<&str>,
+    projection: Option<&str>,
+    registered_fields: &[&str],
+    limits: &TelexLimits,
+) -> Result<String, ReadError> {
+    validate_records(
+        records,
+        context,
+        profile.unwrap_or(COMPLETE_AES_PROFILE),
+        projection,
+        registered_fields,
+        limits,
+    )?;
+    encode_telex_with_projection_and_limits(records, profile, projection, limits)
+        .map_err(ReadError::TelexEncode)
+}
+
+/// Write canonical Film from logical records under explicit mapping and layout pins.
+///
+/// The legacy Film layout can carry the scalar and container records shared by
+/// both layouts. Tagged `NodeLiteral` records require the tagged layout.
+pub fn write_film(
+    stream: &FilmStream,
+    context: &Context<'_>,
+    film_layout_revision: Option<&str>,
+    registered_fields: &[&str],
+    film_limits: &FilmLimits,
+    aes_limits: &TelexLimits,
+) -> Result<Vec<u8>, ReadError> {
+    let selected = mapping(context)?;
+    let layout = film_layout(film_layout_revision)?;
+    enforce_route_projection(context, stream.projection.as_deref())?;
+    validate_native_fields(&stream.records, aes_limits)?;
+    encode_film_with_header_mapping_and_limits(
+        stream,
+        registered_fields,
+        film_limits,
+        aes_limits,
+        selected,
+        layout,
+    )
+    .map_err(|error| {
+        if error.code == "FILM_AES_INVALID" {
+            ReadError::Aes(error.diagnostics)
+        } else {
+            ReadError::Film(error)
+        }
+    })
 }
 
 /// Read and validate the complete Telex stream before returning native addresses.

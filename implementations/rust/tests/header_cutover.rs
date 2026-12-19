@@ -1,4 +1,4 @@
-use aes_telex::film::{FilmLimits, decode_film};
+use aes_telex::film::{FilmLimits, FilmStream, decode_film};
 use aes_telex::header_cutover::{
     self, Context, LEGACY_FILM_LAYOUT_REVISION, LEGACY_HEADER_MAPPING_REVISION,
     REVISED_HEADER_MAPPING_REVISION, ReadError, ReprojectionContext, TAGGED_FILM_LAYOUT_REVISION,
@@ -59,6 +59,283 @@ fn logical(records: &[TelexRecord], profile: &str) -> Result<(), ReadError> {
         &[],
         &TelexLimits::default(),
     )
+}
+
+#[test]
+fn pinned_writers_preserve_overlapping_carrier_bytes_and_distinct_native_members() {
+    let records = vec![row(&[
+        ("header", "$.[\"aeon:mode\"]"),
+        ("kind", "StringLiteral"),
+        ("value", "strict"),
+    ])];
+    let stream = FilmStream {
+        profile: COMPLETE_AES_PROFILE.into(),
+        profile_explicit: false,
+        projection: Some(AEON_DOCUMENT_PROJECTION.into()),
+        projection_explicit: true,
+        records: records.clone(),
+    };
+    let limits = TelexLimits::default();
+    let film_limits = FilmLimits::default();
+    let expected_telex = "telex.aes=1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:mode\"]\nkind=StringLiteral\nvalue=strict\n";
+    let expected_film = hex(
+        "4f5f5fff01021061656f6e2e646f63756d656e742e76311901010f242e5b2261656f6e3a6d6f6465225d06737472696374",
+    );
+    for (context, native) in [
+        (&LEGACY, "$.<\"aeon\">.mode"),
+        (&REVISED, "$.<\"aeon\">.[\"aeon:mode\"]"),
+    ] {
+        let telex = header_cutover::write_telex(&records, context, None, PROJECTION, &[], &limits)
+            .expect("pinned Telex output");
+        assert_eq!(telex, expected_telex);
+        let film = header_cutover::write_film(
+            &stream,
+            context,
+            Some(LEGACY_FILM_LAYOUT_REVISION),
+            &[],
+            &film_limits,
+            &limits,
+        )
+        .expect("pinned Film output");
+        assert_eq!(film, expected_film);
+        let from_telex = header_cutover::read_telex(&telex, context, &[], &limits)
+            .expect("pinned Telex readback");
+        let from_film = header_cutover::read_film(
+            &film,
+            context,
+            Some(LEGACY_FILM_LAYOUT_REVISION),
+            &[],
+            &film_limits,
+            &limits,
+        )
+        .expect("pinned Film readback");
+        assert_eq!(from_telex.native_addresses, [native]);
+        assert_eq!(from_film.native_addresses, [native]);
+        assert_eq!(from_telex.stream.records, records);
+        assert_eq!(from_film.stream, stream);
+    }
+}
+
+#[test]
+fn revised_writers_preserve_header_and_body_planes_in_both_carriers() {
+    let records = vec![
+        row(&[
+            ("header", "$.[\"aeon:poem\"]"),
+            ("kind", "NumberLiteral"),
+            ("value", "1"),
+        ]),
+        row(&[("path", "$.[\"aeon:poem\"]"), ("kind", "ObjectNode")]),
+    ];
+    let stream = FilmStream {
+        profile: COMPLETE_AES_PROFILE.into(),
+        profile_explicit: true,
+        projection: Some(AEON_DOCUMENT_PROJECTION.into()),
+        projection_explicit: true,
+        records: records.clone(),
+    };
+    let limits = TelexLimits::default();
+    let film_limits = FilmLimits::default();
+    let expected_telex = "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:poem\"]\nkind=NumberLiteral\nvalue=1\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n";
+    let expected_film = hex(
+        "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e76311401020f242e5b2261656f6e3a706f656d225d01311200110f242e5b2261656f6e3a706f656d225d",
+    );
+    let telex = header_cutover::write_telex(
+        &records,
+        &REVISED,
+        Some(COMPLETE_AES_PROFILE),
+        PROJECTION,
+        &[],
+        &limits,
+    )
+    .expect("revised Telex output");
+    let film = header_cutover::write_film(
+        &stream,
+        &REVISED,
+        Some(LEGACY_FILM_LAYOUT_REVISION),
+        &[],
+        &film_limits,
+        &limits,
+    )
+    .expect("revised Film output");
+    assert_eq!(telex, expected_telex);
+    assert_eq!(film, expected_film);
+    for native_addresses in [
+        header_cutover::read_telex(&telex, &REVISED, &[], &limits)
+            .expect("Telex readback")
+            .native_addresses,
+        header_cutover::read_film(
+            &film,
+            &REVISED,
+            Some(LEGACY_FILM_LAYOUT_REVISION),
+            &[],
+            &film_limits,
+            &limits,
+        )
+        .expect("Film readback")
+        .native_addresses,
+    ] {
+        assert_eq!(
+            native_addresses,
+            ["$.<\"aeon\">.[\"aeon:poem\"]", "$.[\"aeon:poem\"]"]
+        );
+    }
+}
+
+#[test]
+fn writers_reject_context_invalid_records_layout_and_output_limits() {
+    let limits = TelexLimits::default();
+    let film_limits = FilmLimits::default();
+    let revised = row(&[("header", "$.poem"), ("kind", "ObjectNode")]);
+    let error = header_cutover::write_telex(
+        std::slice::from_ref(&revised),
+        &Context::default(),
+        None,
+        PROJECTION,
+        &[],
+        &limits,
+    )
+    .expect_err("missing pin");
+    assert_eq!(
+        (error.code(), error.stage()),
+        ("AES_COMPAT_CONTEXT_REQUIRED", "context")
+    );
+    let error = header_cutover::write_telex(
+        std::slice::from_ref(&revised),
+        &LEGACY,
+        None,
+        PROJECTION,
+        &[],
+        &limits,
+    )
+    .expect_err("revised address under legacy mapping");
+    assert_eq!(
+        (error.code(), error.stage()),
+        ("AES_INVALID_HEADER_PATH", "aes")
+    );
+    let invalid_stream = FilmStream {
+        profile: COMPLETE_AES_PROFILE.into(),
+        profile_explicit: false,
+        projection: Some(AEON_DOCUMENT_PROJECTION.into()),
+        projection_explicit: true,
+        records: vec![revised.clone()],
+    };
+    let error = header_cutover::write_film(
+        &invalid_stream,
+        &LEGACY,
+        Some(LEGACY_FILM_LAYOUT_REVISION),
+        &[],
+        &film_limits,
+        &limits,
+    )
+    .expect_err("revised Film address under legacy mapping");
+    assert_eq!(
+        (error.code(), error.stage()),
+        ("AES_INVALID_HEADER_PATH", "aes")
+    );
+    let mismatched = Context {
+        input_mapping_revision: LEGACY.input_mapping_revision,
+        route_mapping_revision: REVISED.route_mapping_revision,
+        require_document_projection: false,
+    };
+    let error = header_cutover::write_telex(
+        std::slice::from_ref(&revised),
+        &mismatched,
+        None,
+        PROJECTION,
+        &[],
+        &limits,
+    )
+    .expect_err("mismatched pins");
+    assert_eq!(
+        (error.code(), error.stage()),
+        ("AES_COMPAT_MAPPING_MISMATCH", "context")
+    );
+
+    let tagged = row(&[
+        ("header", "$.poem"),
+        ("kind", "NodeLiteral"),
+        ("tag", "poem"),
+    ]);
+    let stream = FilmStream {
+        profile: COMPLETE_AES_PROFILE.into(),
+        profile_explicit: false,
+        projection: Some(AEON_DOCUMENT_PROJECTION.into()),
+        projection_explicit: true,
+        records: vec![tagged],
+    };
+    let error = header_cutover::write_film(
+        &stream,
+        &REVISED,
+        Some(LEGACY_FILM_LAYOUT_REVISION),
+        &[],
+        &film_limits,
+        &limits,
+    )
+    .expect_err("tagged node cannot be encoded in legacy layout");
+    assert_eq!((error.code(), error.stage()), ("FILM_INVALID_KIND", "film"));
+    let error = header_cutover::write_film(&stream, &REVISED, None, &[], &film_limits, &limits)
+        .expect_err("missing layout pin");
+    assert_eq!(
+        (error.code(), error.stage()),
+        ("AES_COMPAT_CONTEXT_REQUIRED", "context")
+    );
+    let tagged_wire = header_cutover::write_film(
+        &stream,
+        &REVISED,
+        Some(TAGGED_FILM_LAYOUT_REVISION),
+        &[],
+        &film_limits,
+        &limits,
+    )
+    .expect("tagged node in tagged layout");
+    assert_eq!(
+        header_cutover::read_film(
+            &tagged_wire,
+            &REVISED,
+            Some(TAGGED_FILM_LAYOUT_REVISION),
+            &[],
+            &film_limits,
+            &limits,
+        )
+        .expect("tagged readback")
+        .stream,
+        stream
+    );
+
+    let tiny_telex = TelexLimits {
+        max_input_bytes: 20,
+        ..limits
+    };
+    let error = header_cutover::write_telex(
+        std::slice::from_ref(&revised),
+        &REVISED,
+        None,
+        PROJECTION,
+        &[],
+        &tiny_telex,
+    )
+    .expect_err("Telex output budget");
+    assert_eq!(
+        (error.code(), error.stage()),
+        ("TELEX_LIMIT_EXCEEDED", "telex")
+    );
+    let tiny_film = FilmLimits {
+        max_input_bytes: 20,
+        ..film_limits
+    };
+    let error = header_cutover::write_film(
+        &stream,
+        &REVISED,
+        Some(TAGGED_FILM_LAYOUT_REVISION),
+        &[],
+        &tiny_film,
+        &limits,
+    )
+    .expect_err("Film output budget");
+    assert_eq!(
+        (error.code(), error.stage()),
+        ("FILM_LIMIT_EXCEEDED", "film")
+    );
 }
 
 #[test]
