@@ -634,16 +634,12 @@ pub fn write_film_staged(
             staged_bytes: None,
         }
     })?;
-    if stream.records.len() > aes_limits.max_events {
-        return Err(StagedWriteError {
-            cause: Box::new(ReadError::Aes(vec![limit_diagnostic(
-                "max_events",
-                stream.records.len(),
-                aes_limits.max_events,
-            )])),
-            staged_bytes: None,
-        });
-    }
+    // Admit caller-owned field structure before Film's physical duplicate scan.
+    // The staged carrier still defers mapping-specific AES validation.
+    validate_native_fields(&stream.records, aes_limits).map_err(|cause| StagedWriteError {
+        cause: Box::new(cause),
+        staged_bytes: None,
+    })?;
     let mut bytes = encode_film_for_header_staging(stream, film_limits, aes_limits, layout)
         .map_err(|error| StagedWriteError {
             cause: Box::new(ReadError::Film(error)),
