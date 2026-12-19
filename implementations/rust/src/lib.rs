@@ -2374,15 +2374,34 @@ fn push_wire_line(
     payload: &str,
     limits: &TelexLimits,
 ) -> Result<(), TelexEncodeError> {
-    let line_start = output.len();
+    let payload_bytes = if payload
+        .bytes()
+        .any(|byte| byte == b'\\' || byte <= 0x1f || byte == 0x7f)
+    {
+        payload.chars().fold(0_usize, |size, character| {
+            let width = match character {
+                '\\' | '\n' | '\r' | '\t' | '\0' => 2,
+                character if character <= '\u{001f}' || character == '\u{007f}' => {
+                    if u32::from(character) < 16 { 5 } else { 6 }
+                }
+                character => character.len_utf8(),
+            };
+            size.saturating_add(width)
+        })
+    } else {
+        payload.len()
+    };
+    let line_bytes = field.len().saturating_add(1).saturating_add(payload_bytes);
+    enforce_encode_limit("max_line_bytes", line_bytes, limits.max_line_bytes)?;
+    enforce_encode_limit(
+        "max_input_bytes",
+        output.len().saturating_add(line_bytes),
+        limits.max_input_bytes,
+    )?;
     output.push_str(field);
     output.push('=');
     encode_payload_into(payload, output);
-    enforce_encode_limit(
-        "max_line_bytes",
-        output.len() - line_start,
-        limits.max_line_bytes,
-    )
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2933,7 +2952,8 @@ fn encode_record_views_with_projection_and_limits<R: RecordView>(
         return Err(TelexEncodeError::limit(counter, observed, limit));
     }
 
-    let mut encoded = String::with_capacity(records.len().saturating_mul(60));
+    let mut encoded =
+        String::with_capacity(records.len().saturating_mul(60).min(limits.max_input_bytes));
     encoded.push_str(VERSION_LINE);
     enforce_encode_limit("max_line_bytes", VERSION_LINE.len(), limits.max_line_bytes)?;
     let mut decoded_payload_bytes = 0_usize;

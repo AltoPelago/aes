@@ -9,7 +9,10 @@ use aes_telex::film::{FilmLimits, FilmStream};
 use aes_telex::header_cutover::{
     self, Context, ReadError, ReprojectionContext, TAGGED_FILM_LAYOUT_REVISION,
 };
-use aes_telex::{ClarifierKind, DatatypeDescriptor, GenericArgument, TelexLimits, TelexRecord};
+use aes_telex::{
+    COMPLETE_AES_PROFILE, ClarifierKind, DatatypeDescriptor, GenericArgument, TelexLimits,
+    TelexRecord,
+};
 use serde_json::{Map, Value, json};
 
 const ENVELOPE_LIMIT: u64 = 32_768;
@@ -110,10 +113,24 @@ fn fixture_stream(fixture: &Value) -> Result<FilmStream, Box<dyn Error>> {
     let projection_explicit = stream["projection_explicit"]
         .as_bool()
         .ok_or("projection_explicit must be a boolean")?;
+    let profile = text(stream, "profile")?;
+    let projection = optional_str(stream, "projection")?;
+    if (!profile_explicit && profile != COMPLETE_AES_PROFILE)
+        || (profile_explicit && profile.is_empty())
+    {
+        return Err("Inconsistent stream profile declaration".into());
+    }
+    if !matches!(
+        (projection_explicit, projection),
+        (false, None) | (true, Some(_))
+    ) || projection_explicit && projection == Some("")
+    {
+        return Err("Inconsistent stream projection declaration".into());
+    }
     Ok(FilmStream {
-        profile: text(stream, "profile")?.to_owned(),
+        profile: profile.to_owned(),
         profile_explicit,
-        projection: optional_str(stream, "projection")?.map(str::to_owned),
+        projection: projection.map(str::to_owned),
         projection_explicit,
         records: fixture_records(stream)?,
     })
@@ -298,4 +315,28 @@ fn main() -> Result<(), Box<dyn Error>> {
     let response = run(&serde_json::from_slice(&input)?)?;
     serde_json::to_writer(io::stdout().lock(), &response)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_carrier_stream_flags_cannot_change_effective_metadata() {
+        let mut fixture = json!({"stream": {
+            "profile": COMPLETE_AES_PROFILE,
+            "profile_explicit": false,
+            "projection": null,
+            "projection_explicit": false,
+            "records": [{"path": "$.x", "kind": "ObjectNode"}],
+        }});
+        assert!(fixture_stream(&fixture).is_ok());
+        fixture["stream"]["profile"] = json!("aes.partial.v1");
+        assert!(fixture_stream(&fixture).is_err());
+        fixture["stream"]["profile"] = json!(COMPLETE_AES_PROFILE);
+        fixture["stream"]["projection"] = json!("aeon.document.v1");
+        assert!(fixture_stream(&fixture).is_err());
+        fixture["stream"]["projection_explicit"] = json!(true);
+        assert!(fixture_stream(&fixture).is_ok());
+    }
 }

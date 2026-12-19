@@ -339,6 +339,37 @@ fn writers_reject_context_invalid_records_layout_and_output_limits() {
 }
 
 #[test]
+fn telex_writer_counts_escaped_output_bytes_at_the_exact_limit() {
+    let records = vec![row(&[
+        ("header", "$.poem"),
+        ("kind", "StringLiteral"),
+        ("value", "🔥\n\\\u{001f}\u{007f}"),
+    ])];
+    let limits = TelexLimits::default();
+    let wire = header_cutover::write_telex(&records, &REVISED, None, PROJECTION, &[], &limits)
+        .expect("unrestricted canonical Telex");
+    let exact = TelexLimits {
+        max_input_bytes: wire.len(),
+        ..limits
+    };
+    assert_eq!(
+        header_cutover::write_telex(&records, &REVISED, None, PROJECTION, &[], &exact)
+            .expect("exact output budget"),
+        wire
+    );
+    let short = TelexLimits {
+        max_input_bytes: wire.len() - 1,
+        ..limits
+    };
+    let error = header_cutover::write_telex(&records, &REVISED, None, PROJECTION, &[], &short)
+        .expect_err("one byte short");
+    assert_eq!(
+        (error.code(), error.stage()),
+        ("TELEX_LIMIT_EXCEEDED", "telex")
+    );
+}
+
+#[test]
 fn reprojects_root_node_tags_and_preserves_descendants_and_body_in_both_directions() {
     let legacy = vec![
         row(&[
