@@ -1,7 +1,8 @@
 use aes_telex::film::{FilmLimits, FilmStream, decode_film};
 use aes_telex::header_cutover::{
-    self, Context, LEGACY_FILM_LAYOUT_REVISION, LEGACY_HEADER_MAPPING_REVISION,
+    self, Context, LEGACY_FILM_LAYOUT_REVISION, LEGACY_HEADER_MAPPING_REVISION, MigrationEvidence,
     REVISED_HEADER_MAPPING_REVISION, ReadError, ReprojectionContext, TAGGED_FILM_LAYOUT_REVISION,
+    VerifiedMappingBinding,
 };
 use aes_telex::{
     AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, ClarifierKind, DatatypeClarifier,
@@ -69,6 +70,175 @@ fn staged_stream(records: Vec<TelexRecord>) -> FilmStream {
         projection_explicit: true,
         records,
     }
+}
+
+fn verified_binding(revision: &str, claim_id: &str) -> VerifiedMappingBinding {
+    VerifiedMappingBinding {
+        mapping_revision: revision.to_owned(),
+        claim_id: claim_id.to_owned(),
+    }
+}
+
+#[test]
+fn migration_gate_requires_authenticated_source_binding_and_same_content_claim() {
+    let opaque = [7_u8, 8, 9];
+    let claim_id = "sha256:protected-stream";
+    let evidence = MigrationEvidence {
+        claim_id,
+        mapping_binding: Some(opaque.as_slice()),
+    };
+    for context in [FORWARD, REVERSE] {
+        let source = context.source_mapping_revision.expect("source pin");
+        header_cutover::admit_migration_evidence(
+            &evidence,
+            &context,
+            |binding| {
+                assert_eq!(binding, opaque);
+                Ok::<_, ()>(Some(verified_binding(source, claim_id)))
+            },
+            |id| {
+                assert_eq!(id, claim_id);
+                Ok::<_, ()>(true)
+            },
+        )
+        .expect("authenticated matching claim");
+    }
+
+    let content_calls = std::cell::Cell::new(0);
+    for verified in [
+        None,
+        Some(verified_binding(REVISED_HEADER_MAPPING_REVISION, claim_id)),
+        Some(verified_binding(
+            LEGACY_HEADER_MAPPING_REVISION,
+            "other-claim",
+        )),
+    ] {
+        let error = header_cutover::admit_migration_evidence(
+            &evidence,
+            &FORWARD,
+            |_| Ok::<_, ()>(verified),
+            |_| {
+                content_calls.set(content_calls.get() + 1);
+                Ok::<_, ()>(true)
+            },
+        )
+        .expect_err("missing or wrong authenticated binding");
+        assert_eq!(
+            (error.code(), error.stage()),
+            ("AES_INTEGRITY_MAPPING_BINDING_REQUIRED", "integrity")
+        );
+    }
+    assert_eq!(content_calls.get(), 0);
+    let error = header_cutover::admit_migration_evidence(
+        &evidence,
+        &FORWARD,
+        |_| {
+            Ok::<_, ()>(Some(verified_binding(
+                LEGACY_HEADER_MAPPING_REVISION,
+                claim_id,
+            )))
+        },
+        |_| Ok::<_, ()>(false),
+    )
+    .expect_err("matching binding is not sufficient without content verification");
+    assert_eq!(
+        (error.code(), error.stage()),
+        ("AES_INTEGRITY_CLAIM_MISMATCH", "integrity")
+    );
+}
+
+#[test]
+fn migration_gate_checks_pins_before_evidence_and_fails_closed_on_verifier_errors() {
+    let opaque = [1_u8];
+    let evidence = MigrationEvidence {
+        claim_id: "claim-a",
+        mapping_binding: Some(opaque.as_slice()),
+    };
+    let binding_calls = std::cell::Cell::new(0);
+    let content_calls = std::cell::Cell::new(0);
+    for context in [
+        ReprojectionContext {
+            source_mapping_revision: None,
+            ..FORWARD
+        },
+        ReprojectionContext {
+            target_mapping_revision: Some("unsupported"),
+            ..FORWARD
+        },
+    ] {
+        let error = header_cutover::admit_migration_evidence(
+            &evidence,
+            &context,
+            |_| {
+                binding_calls.set(binding_calls.get() + 1);
+                Ok::<_, ()>(Some(verified_binding(
+                    LEGACY_HEADER_MAPPING_REVISION,
+                    "claim-a",
+                )))
+            },
+            |_| {
+                content_calls.set(content_calls.get() + 1);
+                Ok::<_, ()>(true)
+            },
+        )
+        .expect_err("invalid external pin");
+        assert_eq!(error.stage(), "context");
+    }
+    assert_eq!((binding_calls.get(), content_calls.get()), (0, 0));
+
+    let empty_claim = MigrationEvidence {
+        claim_id: "",
+        mapping_binding: Some(opaque.as_slice()),
+    };
+    let error = header_cutover::admit_migration_evidence(
+        &empty_claim,
+        &FORWARD,
+        |_| Ok::<_, ()>(None),
+        |_| Ok::<_, ()>(true),
+    )
+    .expect_err("empty protected claim");
+    assert_eq!(error.code(), "AES_INTEGRITY_CLAIM_REQUIRED");
+    let no_binding: MigrationEvidence<'_, [u8]> = MigrationEvidence {
+        claim_id: "claim-a",
+        mapping_binding: None,
+    };
+    let error = header_cutover::admit_migration_evidence(
+        &no_binding,
+        &FORWARD,
+        |_| Ok::<_, ()>(None),
+        |_| Ok::<_, ()>(true),
+    )
+    .expect_err("missing binding");
+    assert_eq!(error.code(), "AES_INTEGRITY_MAPPING_BINDING_REQUIRED");
+
+    let error = header_cutover::admit_migration_evidence(
+        &evidence,
+        &FORWARD,
+        |_| Err::<Option<VerifiedMappingBinding>, _>(()),
+        |_| {
+            content_calls.set(content_calls.get() + 1);
+            Ok::<_, ()>(true)
+        },
+    )
+    .expect_err("binding verifier error");
+    assert_eq!(error.code(), "AES_INTEGRITY_VERIFICATION_FAILED");
+    assert_eq!(content_calls.get(), 0);
+    let error = header_cutover::admit_migration_evidence(
+        &evidence,
+        &FORWARD,
+        |_| {
+            Ok::<_, ()>(Some(verified_binding(
+                LEGACY_HEADER_MAPPING_REVISION,
+                "claim-a",
+            )))
+        },
+        |_| Err::<bool, _>(()),
+    )
+    .expect_err("content verifier error");
+    assert_eq!(
+        (error.code(), error.stage()),
+        ("AES_INTEGRITY_VERIFICATION_FAILED", "integrity")
+    );
 }
 
 #[test]

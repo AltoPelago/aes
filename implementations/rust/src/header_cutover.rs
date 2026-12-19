@@ -44,6 +44,20 @@ pub struct ReprojectionContext<'a> {
     pub target_mapping_revision: Option<&'a str>,
 }
 
+/// Opaque evidence for a protected stream or integrity claim. The mapping
+/// binding has authority only after the caller's verifier authenticates it.
+pub struct MigrationEvidence<'a, Binding: ?Sized> {
+    pub claim_id: &'a str,
+    pub mapping_binding: Option<&'a Binding>,
+}
+
+/// Result returned by a trusted verifier after authenticating the binding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedMappingBinding {
+    pub mapping_revision: String,
+    pub claim_id: String,
+}
+
 /// A fully validated reader result with native addresses in record order.
 #[derive(Debug)]
 pub struct Read<Stream> {
@@ -80,6 +94,10 @@ pub enum ReadError {
     },
     Aes(Vec<Diagnostic>),
     Reprojection(Vec<Diagnostic>),
+    Integrity {
+        code: &'static str,
+        detail: &'static str,
+    },
     Telex(TelexSyntaxError),
     TelexEncode(TelexEncodeError),
     Film(FilmError),
@@ -94,6 +112,7 @@ impl ReadError {
             Self::Reprojection(items) => {
                 items.first().map_or("AES_INVALID_EVENT", |item| item.code)
             }
+            Self::Integrity { code, .. } => code,
             Self::Telex(error) => error.code,
             Self::TelexEncode(error) => error.code,
             Self::Film(error) => error.code,
@@ -106,6 +125,7 @@ impl ReadError {
             Self::Context { .. } => "context",
             Self::Aes(_) => "aes",
             Self::Reprojection(_) => "reprojection",
+            Self::Integrity { .. } => "integrity",
             Self::Telex(_) => "telex",
             Self::TelexEncode(_) => "telex",
             Self::Film(error) if error.code == "FILM_AES_INVALID" => "aes",
@@ -117,7 +137,9 @@ impl ReadError {
 impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Context { code, detail } => write!(f, "{code}: {detail}"),
+            Self::Context { code, detail } | Self::Integrity { code, detail } => {
+                write!(f, "{code}: {detail}")
+            }
             Self::Aes(items) | Self::Reprojection(items) => match items.first() {
                 Some(item) => write!(f, "{}: {}", item.code, item.message),
                 None => f.write_str("Portable AES validation failed"),
@@ -503,6 +525,81 @@ pub fn reproject_records(
         other => other,
     })?;
     Ok(projected)
+}
+
+/// Admit a claim across the mapping cutover only after trusted binding and
+/// content verification. The callbacks implement application-specific trust;
+/// this function does not compute signatures, hashes, or reissue claims.
+///
+/// Both revision pins are selected before evidence is inspected or callbacks
+/// are invoked. The binding verifier must authenticate the supplied opaque
+/// evidence and return the revision and claim identity it actually covers.
+pub fn admit_migration_evidence<
+    Binding: ?Sized,
+    VerifyBinding,
+    VerifyContent,
+    BindingError,
+    ContentError,
+>(
+    evidence: &MigrationEvidence<'_, Binding>,
+    context: &ReprojectionContext<'_>,
+    verify_mapping_binding: VerifyBinding,
+    verify_content_claim: VerifyContent,
+) -> Result<(), ReadError>
+where
+    VerifyBinding: FnOnce(&Binding) -> Result<Option<VerifiedMappingBinding>, BindingError>,
+    VerifyContent: FnOnce(&str) -> Result<bool, ContentError>,
+{
+    let source_context = Context {
+        input_mapping_revision: context.source_mapping_revision,
+        route_mapping_revision: context.source_mapping_revision,
+        require_document_projection: false,
+    };
+    let target_context = Context {
+        input_mapping_revision: context.target_mapping_revision,
+        route_mapping_revision: context.target_mapping_revision,
+        require_document_projection: false,
+    };
+    mapping(&source_context)?;
+    mapping(&target_context)?;
+
+    let claim_id = evidence.claim_id;
+    if claim_id.is_empty() {
+        return Err(ReadError::Integrity {
+            code: "AES_INTEGRITY_CLAIM_REQUIRED",
+            detail: "A protected stream or claim identity is required",
+        });
+    }
+    let Some(binding) = evidence.mapping_binding else {
+        return Err(ReadError::Integrity {
+            code: "AES_INTEGRITY_MAPPING_BINDING_REQUIRED",
+            detail: "The protected claim requires an authenticated source mapping binding",
+        });
+    };
+    let verified = verify_mapping_binding(binding).map_err(|_| ReadError::Integrity {
+        code: "AES_INTEGRITY_VERIFICATION_FAILED",
+        detail: "The trusted mapping-binding verifier failed",
+    })?;
+    if !verified.is_some_and(|verified| {
+        Some(verified.mapping_revision.as_str()) == context.source_mapping_revision
+            && verified.claim_id == claim_id
+    }) {
+        return Err(ReadError::Integrity {
+            code: "AES_INTEGRITY_MAPPING_BINDING_REQUIRED",
+            detail: "The protected claim requires an authenticated binding to its source mapping revision",
+        });
+    }
+    let content_verified = verify_content_claim(claim_id).map_err(|_| ReadError::Integrity {
+        code: "AES_INTEGRITY_VERIFICATION_FAILED",
+        detail: "The trusted content verifier failed",
+    })?;
+    if !content_verified {
+        return Err(ReadError::Integrity {
+            code: "AES_INTEGRITY_CLAIM_MISMATCH",
+            detail: "The protected content does not match its verified claim",
+        });
+    }
+    Ok(())
 }
 
 /// Write canonical Telex from logical records under an explicit mapping.

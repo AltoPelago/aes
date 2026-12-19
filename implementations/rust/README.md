@@ -289,9 +289,42 @@ assert_eq!(staged.released_bytes, staged.wire.len());
 The pinned experimental CTS `late-header-discards-staged-output` case verifies
 that a body record followed by a header record produces `AES_HEADER_ORDER`,
 zero released bytes, and discarded staging. With this case, Rust passes 23 of
-33 candidate cases in 31 adapter calls. Source projection and migration-evidence
-admission remain outside this Rust subset. This is an opt-in candidate API, not
+33 candidate cases in 31 adapter calls before the migration gate below. This is an opt-in candidate API, not
 a default cutover or durable Film writer approval.
+
+### Migration evidence gate
+
+`header_cutover::admit_migration_evidence` checks a protected claim before it
+is accepted across the header mapping change. Pass a `ReprojectionContext`
+with trusted source and target revision pins, a `MigrationEvidence` containing
+one claim identity and an opaque binding, and two application verifiers. The
+binding verifier must authenticate that opaque evidence and return a
+`VerifiedMappingBinding` naming the **source** revision and the same claim
+identity. Only then does the gate call the content verifier with that identity.
+Both checks must succeed; a matching digest or revision label alone does not
+authenticate a mapping binding.
+
+The Rust signature requires both verifier callbacks at compile time. A verifier
+`Err` fails closed at the `integrity` stage; missing/unsupported pins fail at
+`context` before either callback runs. The caller is responsible for the trust
+store, actual content verification, and any new claim issued for the target
+mapping. This gate supplies policy sequencing; it does not implement signatures,
+hashes, an integrity envelope, or re-signing.
+
+The experimental CTS `cross-cutover-integrity-needs-revision-binding` case
+supplies simulated verifier outcomes: a matching digest without authenticated
+mapping evidence is rejected. With this case, Rust passes 24 of 33 candidate
+cases in 32 adapter calls. Source projection remains outside this Rust subset.
+The result has `stable_conformance_claim=false` and does not establish
+cryptographic interoperability.
+
+From the pinned CTS checkout:
+
+```sh
+python3 runners/run_aes_header_cutover.py \
+  --sut "'$AES_CHECKOUT/implementations/rust/target/debug/examples/header_cutover_reader_cts'" \
+  --case cross-cutover-integrity-needs-revision-binding
+```
 
 [cutover-spec]: https://github.com/aeonite-org/aeonite-specs/blob/197989f5f30a7181dd57f794f4ffdb96ea02a127/sources/aes/v1/aes-header-projection-cutover-v1.aeon
 [reader-cts]: https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f

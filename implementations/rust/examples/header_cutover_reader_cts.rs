@@ -7,13 +7,15 @@ use std::{
 
 use aes_telex::film::{FilmLimits, FilmStream};
 use aes_telex::header_cutover::{
-    self, Context, ReadError, ReprojectionContext, TAGGED_FILM_LAYOUT_REVISION,
+    self, Context, MigrationEvidence, ReadError, ReprojectionContext, TAGGED_FILM_LAYOUT_REVISION,
+    VerifiedMappingBinding,
 };
 use aes_telex::{
     COMPLETE_AES_PROFILE, ClarifierKind, DatatypeDescriptor, GenericArgument, TelexLimits,
     TelexRecord,
 };
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 const ENVELOPE_LIMIT: u64 = 32_768;
 
@@ -333,6 +335,46 @@ fn run(request: &Value) -> Result<Value, Box<dyn Error>> {
                 &aes_limits,
             )
             .map(|records| json!({"records": records.iter().map(record_json).collect::<Vec<_>>() }))
+        }
+        "verify-migration-evidence" => {
+            let carriers = fixture.get("carriers").ok_or("Missing carriers")?;
+            let telex = text(carriers, "telex")?;
+            let film = film_bytes(text(carriers, "film_hex")?)?;
+            let mut hash = Sha256::new();
+            hash.update(telex.as_bytes());
+            hash.update(&film);
+            let claim_id = format!(
+                "sha256:{}",
+                hash.finalize()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>()
+            );
+            let source_pin = optional_str(fixture, "source_mapping_revision")?;
+            let context = ReprojectionContext {
+                source_mapping_revision: source_pin,
+                target_mapping_revision: optional_str(fixture, "target_mapping_revision")?,
+            };
+            let evidence = MigrationEvidence {
+                claim_id: &claim_id,
+                mapping_binding: Some(carriers),
+            };
+            header_cutover::admit_migration_evidence(
+                &evidence,
+                &context,
+                |binding| {
+                    Ok::<_, ()>(
+                        (std::ptr::eq(binding, carriers)
+                            && fixture["mapping_binding_authenticated"] == true)
+                            .then(|| VerifiedMappingBinding {
+                                mapping_revision: source_pin.unwrap_or_default().to_owned(),
+                                claim_id: claim_id.clone(),
+                            }),
+                    )
+                },
+                |id| Ok::<_, ()>(fixture["digest_matches"] == true && id == claim_id),
+            )
+            .map(|()| json!({}))
         }
         _ => return Err(format!("Operation outside the reader scope: {operation}").into()),
     };
