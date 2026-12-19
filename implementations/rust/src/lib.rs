@@ -2911,6 +2911,17 @@ pub fn encode_telex_with_projection_and_limits(
     encode_record_views_with_projection_and_limits(records, profile, projection, limits)
 }
 
+/// Encode a provisional cutover carrier without semantic AES validation.
+/// This is crate-private: callers must validate the exact bytes before release.
+pub(crate) fn encode_telex_for_header_staging(
+    records: &[TelexRecord],
+    profile: Option<&str>,
+    projection: Option<&str>,
+    limits: &TelexLimits,
+) -> Result<String, TelexEncodeError> {
+    encode_record_views_for_staging(records, profile, projection, limits)
+}
+
 pub fn encode_aes_event_records_with_projection_and_limits(
     records: &[AesEventRecord],
     profile: Option<&str>,
@@ -2926,6 +2937,25 @@ fn encode_record_views_with_projection_and_limits<R: RecordView>(
     projection: Option<&str>,
     limits: &TelexLimits,
 ) -> Result<String, TelexEncodeError> {
+    encode_record_views_impl(records, profile, projection, limits, true)
+}
+
+fn encode_record_views_for_staging<R: RecordView>(
+    records: &[R],
+    profile: Option<&str>,
+    projection: Option<&str>,
+    limits: &TelexLimits,
+) -> Result<String, TelexEncodeError> {
+    encode_record_views_impl(records, profile, projection, limits, false)
+}
+
+fn encode_record_views_impl<R: RecordView>(
+    records: &[R],
+    profile: Option<&str>,
+    projection: Option<&str>,
+    limits: &TelexLimits,
+    validate_aes: bool,
+) -> Result<String, TelexEncodeError> {
     enforce_encode_limit("max_events", records.len(), limits.max_events)?;
     if profile == Some("") {
         return Err(TelexEncodeError::new(
@@ -2937,19 +2967,21 @@ fn encode_record_views_with_projection_and_limits<R: RecordView>(
             "Telex projection must be a non-empty string",
         ));
     }
-    let validation = validate_record_views_with_projection_and_limits(
-        records,
-        profile.unwrap_or(COMPLETE_AES_PROFILE),
-        projection,
-        &[],
-        limits,
-    );
-    if let Some((counter, observed, limit)) = validation.diagnostics.iter().find_map(|item| {
-        (item.code == "AES_LIMIT_EXCEEDED")
-            .then(|| Some((item.counter?, item.observed?, item.limit?)))
-            .flatten()
-    }) {
-        return Err(TelexEncodeError::limit(counter, observed, limit));
+    if validate_aes {
+        let validation = validate_record_views_with_projection_and_limits(
+            records,
+            profile.unwrap_or(COMPLETE_AES_PROFILE),
+            projection,
+            &[],
+            limits,
+        );
+        if let Some((counter, observed, limit)) = validation.diagnostics.iter().find_map(|item| {
+            (item.code == "AES_LIMIT_EXCEEDED")
+                .then(|| Some((item.counter?, item.observed?, item.limit?)))
+                .flatten()
+        }) {
+            return Err(TelexEncodeError::limit(counter, observed, limit));
+        }
     }
 
     let mut encoded =

@@ -7,15 +7,15 @@ use std::{collections::HashSet, error::Error, fmt};
 
 use crate::film::{
     FilmError, FilmLayout, FilmLimits, FilmRecordView, FilmStream, FilmStreamView,
-    decode_film_view_with_layout, encode_film_with_header_mapping_and_limits,
-    film_validation_result,
+    decode_film_view_with_layout, encode_film_for_header_staging,
+    encode_film_with_header_mapping_and_limits, film_validation_result,
 };
 use crate::{
     AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, Diagnostic, ParsedTelex, TelexEncodeError,
     TelexLimits, TelexRecord, TelexSyntaxError, ValidationResult, canonical_json_string,
-    decode_json_string, encode_telex_with_projection_and_limits, limit_diagnostic,
-    parse_canonical_data_path, parse_telex_with_limits, record_address, valid_bare_member,
-    validate_record_views_for_header_mapping,
+    decode_json_string, encode_telex_for_header_staging, encode_telex_with_projection_and_limits,
+    limit_diagnostic, parse_canonical_data_path, parse_telex_with_limits, record_address,
+    valid_bare_member, validate_record_views_for_header_mapping,
 };
 
 pub const LEGACY_HEADER_MAPPING_REVISION: &str = "7a38fe417835c107e5a0539062120fdccb379bff";
@@ -137,6 +137,62 @@ impl Error for ReadError {
             Self::Film(error) => Some(error),
             _ => None,
         }
+    }
+}
+
+/// A canonical Telex carrier released only after exact-byte terminal validation.
+#[derive(Debug)]
+pub struct StagedTelex {
+    pub wire: String,
+    pub released_bytes: usize,
+}
+
+/// A canonical Film carrier released only after exact-byte terminal validation.
+#[derive(Debug)]
+pub struct StagedFilm {
+    pub bytes: Vec<u8>,
+    pub released_bytes: usize,
+}
+
+/// A staged write failure. `staged_bytes` is present only when a complete
+/// provisional carrier existed and was discarded after terminal validation.
+#[derive(Debug)]
+pub struct StagedWriteError {
+    pub cause: Box<ReadError>,
+    pub staged_bytes: Option<usize>,
+}
+
+impl StagedWriteError {
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        self.cause.code()
+    }
+
+    #[must_use]
+    pub fn stage(&self) -> &'static str {
+        self.cause.stage()
+    }
+
+    #[must_use]
+    pub const fn released_bytes(&self) -> usize {
+        0
+    }
+
+    #[must_use]
+    pub const fn discard_staging(&self) -> bool {
+        self.staged_bytes.is_some()
+    }
+}
+
+impl fmt::Display for StagedWriteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.cause.fmt(f)
+    }
+}
+
+impl Error for StagedWriteError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.cause)
     }
 }
 
@@ -503,6 +559,121 @@ pub fn write_film(
         } else {
             ReadError::Film(error)
         }
+    })
+}
+
+/// Stage Telex privately, then validate the exact encoded carrier before release.
+/// Mapping pins are checked before reading records. An encoding failure has no
+/// complete staged carrier; a terminal failure reports discarded staging.
+pub fn write_telex_staged(
+    records: &[TelexRecord],
+    context: &Context<'_>,
+    profile: Option<&str>,
+    projection: Option<&str>,
+    registered_fields: &[&str],
+    limits: &TelexLimits,
+) -> Result<StagedTelex, StagedWriteError> {
+    mapping(context).map_err(|cause| StagedWriteError {
+        cause: Box::new(cause),
+        staged_bytes: None,
+    })?;
+    enforce_route_projection(context, projection).map_err(|cause| StagedWriteError {
+        cause: Box::new(cause),
+        staged_bytes: None,
+    })?;
+    let wire =
+        encode_telex_for_header_staging(records, profile, projection, limits).map_err(|error| {
+            StagedWriteError {
+                cause: Box::new(ReadError::TelexEncode(error)),
+                staged_bytes: None,
+            }
+        })?;
+    let staged_bytes = wire.len();
+    if let Err(cause) = validate_records(
+        records,
+        context,
+        profile.unwrap_or(COMPLETE_AES_PROFILE),
+        projection,
+        registered_fields,
+        limits,
+    )
+    .and_then(|()| read_telex(&wire, context, registered_fields, limits).map(|_| ()))
+    {
+        return Err(StagedWriteError {
+            cause: Box::new(cause),
+            staged_bytes: Some(staged_bytes),
+        });
+    }
+    Ok(StagedTelex {
+        wire,
+        released_bytes: staged_bytes,
+    })
+}
+
+/// Stage Film privately, then validate the exact encoded carrier before release.
+/// A terminal failure clears provisional Film bytes before returning its error.
+pub fn write_film_staged(
+    stream: &FilmStream,
+    context: &Context<'_>,
+    film_layout_revision: Option<&str>,
+    registered_fields: &[&str],
+    film_limits: &FilmLimits,
+    aes_limits: &TelexLimits,
+) -> Result<StagedFilm, StagedWriteError> {
+    mapping(context).map_err(|cause| StagedWriteError {
+        cause: Box::new(cause),
+        staged_bytes: None,
+    })?;
+    let layout = film_layout(film_layout_revision).map_err(|cause| StagedWriteError {
+        cause: Box::new(cause),
+        staged_bytes: None,
+    })?;
+    enforce_route_projection(context, stream.projection.as_deref()).map_err(|cause| {
+        StagedWriteError {
+            cause: Box::new(cause),
+            staged_bytes: None,
+        }
+    })?;
+    // Admit caller-owned field structure before Film's physical duplicate scan.
+    // The staged carrier still defers mapping-specific AES validation.
+    validate_native_fields(&stream.records, aes_limits).map_err(|cause| StagedWriteError {
+        cause: Box::new(cause),
+        staged_bytes: None,
+    })?;
+    let mut bytes = encode_film_for_header_staging(stream, film_limits, aes_limits, layout)
+        .map_err(|error| StagedWriteError {
+            cause: Box::new(ReadError::Film(error)),
+            staged_bytes: None,
+        })?;
+    let staged_bytes = bytes.len();
+    if let Err(cause) = validate_records(
+        &stream.records,
+        context,
+        &stream.profile,
+        stream.projection.as_deref(),
+        registered_fields,
+        aes_limits,
+    )
+    .and_then(|()| {
+        read_film(
+            &bytes,
+            context,
+            film_layout_revision,
+            registered_fields,
+            film_limits,
+            aes_limits,
+        )
+        .map(|_| ())
+    }) {
+        bytes.fill(0);
+        return Err(StagedWriteError {
+            cause: Box::new(cause),
+            staged_bytes: Some(staged_bytes),
+        });
+    }
+    Ok(StagedFilm {
+        bytes,
+        released_bytes: staged_bytes,
     })
 }
 

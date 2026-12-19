@@ -330,6 +330,7 @@ pub fn encode_film_with_limits(
         aes_limits,
         None,
         FilmLayout::Tagged,
+        true,
     )
 }
 
@@ -348,7 +349,18 @@ pub(crate) fn encode_film_with_header_mapping_and_limits(
         aes_limits,
         Some(mapping),
         layout,
+        true,
     )
+}
+
+/// Build a private physical carrier; the caller must validate it before release.
+pub(crate) fn encode_film_for_header_staging(
+    stream: &FilmStream,
+    film_limits: &FilmLimits,
+    aes_limits: &TelexLimits,
+    layout: FilmLayout,
+) -> Result<Vec<u8>, FilmError> {
+    encode_film_with_mapping_and_limits(stream, &[], film_limits, aes_limits, None, layout, false)
 }
 
 fn encode_film_with_mapping_and_limits(
@@ -358,6 +370,7 @@ fn encode_film_with_mapping_and_limits(
     aes_limits: &TelexLimits,
     mapping: Option<crate::header_cutover::HeaderMapping>,
     layout: FilmLayout,
+    validate_aes: bool,
 ) -> Result<Vec<u8>, FilmError> {
     validate_context(stream)?;
     let mut context_size = FILM_V1_PREAMBLE.len().saturating_add(1);
@@ -411,20 +424,22 @@ fn encode_film_with_mapping_and_limits(
         None,
         "sizing-plan",
     )?;
-    if let Some(mapping) = mapping {
-        film_validation_result(
-            crate::validate_record_views_for_header_mapping(
-                &stream.records,
-                &stream.profile,
-                stream.projection.as_deref(),
-                registered_fields,
-                aes_limits,
-                Some(mapping),
-            ),
-            0,
-        )?;
-    } else {
-        validate_stream(stream, registered_fields, aes_limits, 0)?;
+    if validate_aes {
+        if let Some(mapping) = mapping {
+            film_validation_result(
+                crate::validate_record_views_for_header_mapping(
+                    &stream.records,
+                    &stream.profile,
+                    stream.projection.as_deref(),
+                    registered_fields,
+                    aes_limits,
+                    Some(mapping),
+                ),
+                0,
+            )?;
+        } else {
+            validate_stream(stream, registered_fields, aes_limits, 0)?;
+        }
     }
     if layout == FilmLayout::Legacy
         && let Some(index) = stream

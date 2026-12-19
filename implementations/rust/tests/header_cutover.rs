@@ -61,6 +61,245 @@ fn logical(records: &[TelexRecord], profile: &str) -> Result<(), ReadError> {
     )
 }
 
+fn staged_stream(records: Vec<TelexRecord>) -> FilmStream {
+    FilmStream {
+        profile: COMPLETE_AES_PROFILE.into(),
+        profile_explicit: true,
+        projection: Some(AEON_DOCUMENT_PROJECTION.into()),
+        projection_explicit: true,
+        records,
+    }
+}
+
+#[test]
+fn staged_writers_release_only_validated_exact_carriers() {
+    let records = vec![
+        row(&[("header", "$.poem"), ("kind", "ObjectNode")]),
+        row(&[("path", "$.poem"), ("kind", "ObjectNode")]),
+    ];
+    let limits = TelexLimits::default();
+    let film_limits = FilmLimits::default();
+    let telex = header_cutover::write_telex_staged(
+        &records,
+        &REVISED,
+        Some(COMPLETE_AES_PROFILE),
+        PROJECTION,
+        &[],
+        &limits,
+    )
+    .expect("staged Telex");
+    assert_eq!(telex.released_bytes, telex.wire.len());
+    assert_eq!(
+        telex.wire,
+        header_cutover::write_telex(
+            &records,
+            &REVISED,
+            Some(COMPLETE_AES_PROFILE),
+            PROJECTION,
+            &[],
+            &limits,
+        )
+        .expect("pinned Telex")
+    );
+    assert_eq!(
+        header_cutover::read_telex(&telex.wire, &REVISED, &[], &limits)
+            .expect("exact Telex readback")
+            .stream
+            .records,
+        records
+    );
+
+    let stream = staged_stream(records);
+    let film = header_cutover::write_film_staged(
+        &stream,
+        &REVISED,
+        Some(TAGGED_FILM_LAYOUT_REVISION),
+        &[],
+        &film_limits,
+        &limits,
+    )
+    .expect("staged Film");
+    assert_eq!(film.released_bytes, film.bytes.len());
+    assert_eq!(
+        film.bytes,
+        header_cutover::write_film(
+            &stream,
+            &REVISED,
+            Some(TAGGED_FILM_LAYOUT_REVISION),
+            &[],
+            &film_limits,
+            &limits,
+        )
+        .expect("pinned Film")
+    );
+    assert_eq!(
+        header_cutover::read_film(
+            &film.bytes,
+            &REVISED,
+            Some(TAGGED_FILM_LAYOUT_REVISION),
+            &[],
+            &film_limits,
+            &limits,
+        )
+        .expect("exact Film readback")
+        .stream,
+        stream
+    );
+}
+
+#[test]
+fn staged_writers_discard_late_header_after_complete_provisional_carrier() {
+    let records = vec![
+        row(&[("path", "$.poem"), ("kind", "ObjectNode")]),
+        row(&[("header", "$.poem"), ("kind", "ObjectNode")]),
+    ];
+    let limits = TelexLimits::default();
+    let film_limits = FilmLimits::default();
+    let error = header_cutover::write_telex_staged(
+        &records,
+        &REVISED,
+        Some(COMPLETE_AES_PROFILE),
+        PROJECTION,
+        &[],
+        &limits,
+    )
+    .expect_err("late header Telex");
+    assert_eq!((error.code(), error.stage()), ("AES_HEADER_ORDER", "aes"));
+    assert!(error.staged_bytes.expect("provisional Telex") > 0);
+    assert_eq!(error.released_bytes(), 0);
+    assert!(error.discard_staging());
+
+    let error = header_cutover::write_film_staged(
+        &staged_stream(records),
+        &REVISED,
+        Some(TAGGED_FILM_LAYOUT_REVISION),
+        &[],
+        &film_limits,
+        &limits,
+    )
+    .expect_err("late header Film");
+    assert_eq!((error.code(), error.stage()), ("AES_HEADER_ORDER", "aes"));
+    assert!(error.staged_bytes.expect("provisional Film") > 0);
+    assert_eq!(error.released_bytes(), 0);
+    assert!(error.discard_staging());
+}
+
+#[test]
+fn staged_writers_reject_bad_pins_and_tight_carrier_limits_before_staging() {
+    let records = vec![row(&[("header", "$.poem"), ("kind", "ObjectNode")])];
+    let limits = TelexLimits::default();
+    let film_limits = FilmLimits::default();
+    let error = header_cutover::write_telex_staged(
+        &records,
+        &Context::default(),
+        None,
+        PROJECTION,
+        &[],
+        &limits,
+    )
+    .expect_err("missing Telex pin");
+    assert_eq!(error.code(), "AES_COMPAT_CONTEXT_REQUIRED");
+    assert_eq!(error.staged_bytes, None);
+    assert!(!error.discard_staging());
+
+    let error = header_cutover::write_film_staged(
+        &staged_stream(records.clone()),
+        &REVISED,
+        None,
+        &[],
+        &film_limits,
+        &limits,
+    )
+    .expect_err("missing Film layout pin");
+    assert_eq!(error.code(), "AES_COMPAT_CONTEXT_REQUIRED");
+    assert_eq!(error.staged_bytes, None);
+
+    let mut small_telex = limits;
+    small_telex.max_input_bytes = 12;
+    let error =
+        header_cutover::write_telex_staged(&records, &REVISED, None, PROJECTION, &[], &small_telex)
+            .expect_err("Telex byte cap");
+    assert_eq!(error.code(), "TELEX_LIMIT_EXCEEDED");
+    assert_eq!(error.staged_bytes, None);
+
+    let mut small_film = film_limits;
+    small_film.max_input_bytes = 12;
+    let error = header_cutover::write_film_staged(
+        &staged_stream(records),
+        &REVISED,
+        Some(TAGGED_FILM_LAYOUT_REVISION),
+        &[],
+        &small_film,
+        &TelexLimits::default(),
+    )
+    .expect_err("Film byte cap");
+    assert_eq!(error.code(), "FILM_LIMIT_EXCEEDED");
+    assert_eq!(error.staged_bytes, None);
+
+    let one_event = TelexLimits {
+        max_events: 1,
+        ..TelexLimits::default()
+    };
+    let error = header_cutover::write_film_staged(
+        &staged_stream(vec![
+            row(&[("header", "$.poem"), ("kind", "ObjectNode")]),
+            row(&[("path", "$.poem"), ("kind", "ObjectNode")]),
+        ]),
+        &REVISED,
+        Some(TAGGED_FILM_LAYOUT_REVISION),
+        &[],
+        &FilmLimits::default(),
+        &one_event,
+    )
+    .expect_err("AES event cap before Film staging");
+    assert_eq!((error.code(), error.stage()), ("AES_LIMIT_EXCEEDED", "aes"));
+    assert_eq!(error.staged_bytes, None);
+}
+
+#[test]
+fn staged_film_rejects_field_count_before_physical_duplicate_scan() {
+    let mut fields = vec![
+        ("header".to_owned(), "$.poem".to_owned()),
+        ("kind".to_owned(), "ObjectNode".to_owned()),
+    ];
+    fields.extend((0..128).map(|index| (format!("x.a.b{index}"), "a".to_owned())));
+    let record = TelexRecord::new(fields);
+    let aes_limits = TelexLimits {
+        max_fields_per_event: 2,
+        ..TelexLimits::default()
+    };
+    let film_limits = FilmLimits {
+        max_input_bytes: 128,
+        max_record_bytes: 32,
+        max_field_bytes: 32,
+        max_buffered_bytes: 1024,
+    };
+    let error = header_cutover::write_film_staged(
+        &staged_stream(vec![record]),
+        &REVISED,
+        Some(TAGGED_FILM_LAYOUT_REVISION),
+        &[],
+        &film_limits,
+        &aes_limits,
+    )
+    .expect_err("field cap before physical scan");
+    assert_eq!((error.code(), error.stage()), ("AES_LIMIT_EXCEEDED", "aes"));
+    assert_eq!(error.staged_bytes, None);
+
+    let safe = staged_stream(vec![row(&[("header", "$.poem"), ("kind", "ObjectNode")])]);
+    assert!(
+        header_cutover::write_film_staged(
+            &safe,
+            &REVISED,
+            Some(TAGGED_FILM_LAYOUT_REVISION),
+            &[],
+            &FilmLimits::default(),
+            &aes_limits,
+        )
+        .is_ok()
+    );
+}
+
 #[test]
 fn pinned_writers_preserve_overlapping_carrier_bytes_and_distinct_native_members() {
     let records = vec![row(&[
