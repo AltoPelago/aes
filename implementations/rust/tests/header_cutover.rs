@@ -1,7 +1,7 @@
 use aes_telex::film::{FilmLimits, decode_film};
 use aes_telex::header_cutover::{
     self, Context, LEGACY_FILM_LAYOUT_REVISION, LEGACY_HEADER_MAPPING_REVISION,
-    REVISED_HEADER_MAPPING_REVISION, ReadError, TAGGED_FILM_LAYOUT_REVISION,
+    REVISED_HEADER_MAPPING_REVISION, ReadError, ReprojectionContext, TAGGED_FILM_LAYOUT_REVISION,
 };
 use aes_telex::{
     AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, ClarifierKind, DatatypeClarifier,
@@ -21,6 +21,14 @@ const REVISED: Context<'_> = Context {
 };
 const PROJECTION: Option<&str> = Some(AEON_DOCUMENT_PROJECTION);
 const OVERLAP_FILM: &str = "4f5f5fff01021061656f6e2e646f63756d656e742e76311901010f242e5b2261656f6e3a6d6f6465225d06737472696374";
+const FORWARD: ReprojectionContext<'_> = ReprojectionContext {
+    source_mapping_revision: Some(LEGACY_HEADER_MAPPING_REVISION),
+    target_mapping_revision: Some(REVISED_HEADER_MAPPING_REVISION),
+};
+const REVERSE: ReprojectionContext<'_> = ReprojectionContext {
+    source_mapping_revision: Some(REVISED_HEADER_MAPPING_REVISION),
+    target_mapping_revision: Some(LEGACY_HEADER_MAPPING_REVISION),
+};
 
 fn hex(value: &str) -> Vec<u8> {
     (0..value.len())
@@ -51,6 +59,146 @@ fn logical(records: &[TelexRecord], profile: &str) -> Result<(), ReadError> {
         &[],
         &TelexLimits::default(),
     )
+}
+
+#[test]
+fn reprojects_root_node_tags_and_preserves_descendants_and_body_in_both_directions() {
+    let legacy = vec![
+        row(&[
+            ("header", "$.[\"aeon:extra\"]"),
+            ("kind", "NodeLiteral"),
+            ("tag", "aeon:extra"),
+        ]),
+        row(&[
+            ("header", "$.[\"aeon:extra\"][0]"),
+            ("kind", "NodeLiteral"),
+            ("tag", "indexed"),
+        ]),
+        row(&[
+            ("header", "$.[\"aeon:aeon:extra\"]"),
+            ("kind", "NodeLiteral"),
+            ("tag", "aeon:aeon:extra"),
+        ]),
+        row(&[("header", "$.[\"aeon:container\"]"), ("kind", "ObjectNode")]),
+        row(&[
+            ("header", "$.[\"aeon:container\"].child"),
+            ("kind", "NodeLiteral"),
+            ("tag", "child"),
+        ]),
+        row(&[
+            ("path", "$.extra"),
+            ("kind", "NodeLiteral"),
+            ("tag", "extra"),
+        ]),
+    ];
+    let limits = TelexLimits::default();
+    let revised = header_cutover::reproject_records(
+        &legacy,
+        &FORWARD,
+        COMPLETE_AES_PROFILE,
+        PROJECTION,
+        &[],
+        &limits,
+    )
+    .expect("legacy to revised");
+    assert_eq!(revised[0].get("header"), Some("$.extra"));
+    assert_eq!(revised[0].get("tag"), Some("extra"));
+    assert_eq!(revised[1].get("header"), Some("$.extra[0]"));
+    assert_eq!(revised[1].get("tag"), Some("indexed"));
+    assert_eq!(revised[2].get("header"), Some("$.[\"aeon:extra\"]"));
+    assert_eq!(revised[2].get("tag"), Some("aeon:extra"));
+    assert_eq!(revised[4].get("tag"), Some("child"));
+    assert_eq!(revised[5], legacy[5]);
+    assert_eq!(
+        header_cutover::reproject_records(
+            &revised,
+            &REVERSE,
+            COMPLETE_AES_PROFILE,
+            PROJECTION,
+            &[],
+            &limits,
+        )
+        .expect("revised to legacy"),
+        legacy
+    );
+}
+
+#[test]
+fn reprojection_rejects_missing_pins_bad_source_and_unrepresentable_target() {
+    let limits = TelexLimits::default();
+    let empty = row(&[
+        ("header", "$.[\"\"]"),
+        ("kind", "NumberLiteral"),
+        ("value", "1"),
+    ]);
+    let missing = ReprojectionContext {
+        target_mapping_revision: None,
+        ..REVERSE
+    };
+    let error = header_cutover::reproject_records(
+        std::slice::from_ref(&empty),
+        &missing,
+        COMPLETE_AES_PROFILE,
+        PROJECTION,
+        &[],
+        &limits,
+    )
+    .expect_err("missing target pin");
+    assert_eq!(
+        (error.code(), error.stage()),
+        ("AES_COMPAT_CONTEXT_REQUIRED", "context")
+    );
+    let error = header_cutover::reproject_records(
+        std::slice::from_ref(&empty),
+        &REVERSE,
+        COMPLETE_AES_PROFILE,
+        PROJECTION,
+        &[],
+        &limits,
+    )
+    .expect_err("empty first member cannot be prefixed");
+    assert_eq!(
+        (error.code(), error.stage()),
+        ("AES_COMPAT_UNREPRESENTABLE", "reprojection")
+    );
+
+    let stale = row(&[
+        ("header", "$.[\"aeon:extra\"]"),
+        ("kind", "NodeLiteral"),
+        ("tag", "extra"),
+    ]);
+    let error = header_cutover::reproject_records(
+        &[stale],
+        &FORWARD,
+        COMPLETE_AES_PROFILE,
+        PROJECTION,
+        &[],
+        &limits,
+    )
+    .expect_err("source tag must be valid before conversion");
+    assert_eq!((error.code(), error.stage()), ("AES_INVALID_TAG", "aes"));
+}
+
+#[test]
+fn reprojection_rechecks_target_path_limits_after_prefix_growth() {
+    let limits = TelexLimits {
+        max_path_characters: 5,
+        ..TelexLimits::default()
+    };
+    let revised = row(&[("header", "$.x"), ("kind", "ObjectNode")]);
+    let error = header_cutover::reproject_records(
+        &[revised],
+        &REVERSE,
+        COMPLETE_AES_PROFILE,
+        PROJECTION,
+        &[],
+        &limits,
+    )
+    .expect_err("expanded legacy prefix exceeds the target limit");
+    assert_eq!(
+        (error.code(), error.stage()),
+        ("AES_LIMIT_EXCEEDED", "reprojection")
+    );
 }
 
 #[test]

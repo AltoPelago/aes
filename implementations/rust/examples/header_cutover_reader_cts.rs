@@ -6,7 +6,9 @@ use std::{
 };
 
 use aes_telex::film::FilmLimits;
-use aes_telex::header_cutover::{self, Context, ReadError, TAGGED_FILM_LAYOUT_REVISION};
+use aes_telex::header_cutover::{
+    self, Context, ReadError, ReprojectionContext, TAGGED_FILM_LAYOUT_REVISION,
+};
 use aes_telex::{ClarifierKind, DatatypeDescriptor, GenericArgument, TelexLimits, TelexRecord};
 use serde_json::{Map, Value, json};
 
@@ -65,6 +67,41 @@ fn descriptor_fields(descriptor: &DatatypeDescriptor) -> Map<String, Value> {
     ])
 }
 
+fn record_json(record: &TelexRecord) -> Value {
+    let mut fields: Map<String, Value> = record
+        .fields()
+        .iter()
+        .map(|(key, value)| (key.clone(), json!(value)))
+        .collect();
+    if let Some(descriptor) = record.datatype() {
+        fields.extend(descriptor_fields(descriptor));
+    }
+    Value::Object(fields)
+}
+
+fn fixture_records(fixture: &Value) -> Result<Vec<TelexRecord>, Box<dyn Error>> {
+    let rows = fixture["records"]
+        .as_array()
+        .ok_or("Expected records array")?;
+    let mut records = Vec::with_capacity(rows.len());
+    for row in rows {
+        // The logical CTS controls in this subset contain textual fields.
+        let fields = row
+            .as_object()
+            .ok_or("Expected record object")?
+            .iter()
+            .map(|(key, value)| {
+                value
+                    .as_str()
+                    .map(|value| (key.clone(), value.to_owned()))
+                    .ok_or("Expected string record field")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        records.push(TelexRecord::new(fields));
+    }
+    Ok(records)
+}
+
 fn stream_json(
     records: &[TelexRecord],
     profile: &str,
@@ -72,20 +109,7 @@ fn stream_json(
     projection: Option<&str>,
     projection_explicit: bool,
 ) -> Value {
-    let records: Vec<_> = records
-        .iter()
-        .map(|record| {
-            let mut fields: Map<String, Value> = record
-                .fields()
-                .iter()
-                .map(|(key, value)| (key.clone(), json!(value)))
-                .collect();
-            if let Some(descriptor) = record.datatype() {
-                fields.extend(descriptor_fields(descriptor));
-            }
-            Value::Object(fields)
-        })
-        .collect();
+    let records: Vec<_> = records.iter().map(record_json).collect();
     json!({
         "profile": profile, "profile_explicit": profile_explicit,
         "projection": projection, "projection_explicit": projection_explicit,
@@ -177,26 +201,7 @@ fn run(request: &Value) -> Result<Value, Box<dyn Error>> {
                 route_mapping_revision: pin,
                 require_document_projection: false,
             };
-            let rows = fixture["records"]
-                .as_array()
-                .ok_or("Expected records array")?;
-            let mut records = Vec::with_capacity(rows.len());
-            for row in rows {
-                // The logical validation controls in this reader subset have only
-                // textual fields. Reject other fixture shapes at the adapter boundary.
-                let fields = row
-                    .as_object()
-                    .ok_or("Expected record object")?
-                    .iter()
-                    .map(|(key, value)| {
-                        value
-                            .as_str()
-                            .map(|value| (key.clone(), value.to_owned()))
-                            .ok_or("Expected string record field")
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                records.push(TelexRecord::new(fields));
-            }
+            let records = fixture_records(fixture)?;
             header_cutover::validate_records(
                 &records,
                 &context,
@@ -206,6 +211,28 @@ fn run(request: &Value) -> Result<Value, Box<dyn Error>> {
                 &aes_limits,
             )
             .map(|()| json!({}))
+        }
+        "reproject-records" => {
+            if layout.is_some_and(|pin| pin != TAGGED_FILM_LAYOUT_REVISION) {
+                return Ok(report(Err(ReadError::Context {
+                    code: "AES_COMPAT_UNSUPPORTED_CONTRACT",
+                    detail: "Unsupported logical node layout",
+                })));
+            }
+            let context = ReprojectionContext {
+                source_mapping_revision: optional_str(fixture, "source_mapping_revision")?,
+                target_mapping_revision: optional_str(fixture, "target_mapping_revision")?,
+            };
+            let records = fixture_records(fixture)?;
+            header_cutover::reproject_records(
+                &records,
+                &context,
+                text(fixture, "profile")?,
+                optional_str(fixture, "projection")?,
+                &[],
+                &aes_limits,
+            )
+            .map(|records| json!({"records": records.iter().map(record_json).collect::<Vec<_>>() }))
         }
         _ => return Err(format!("Operation outside the reader scope: {operation}").into()),
     };
