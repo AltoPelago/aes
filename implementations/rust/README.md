@@ -75,7 +75,7 @@ Run the Rust vector suite with:
 cargo test --locked --manifest-path implementations/rust/Cargo.toml
 ```
 
-## Experimental header cutover reader
+## Experimental header cutover reader and writer
 
 The `header_cutover` module in this checkout reads Telex and Film under the
 [canonical AES header cutover candidate][cutover-spec]. Provide the input
@@ -114,10 +114,11 @@ historically pinned provider for semantic admission of archived tagless
 node forms. Keep the out-of-band revision pins attached to read results
 stored or handed to another component.
 
-Existing Telex and Film APIs retain their current mapping. The cutover API
-covers reading and logical-record reprojection; it does not publish converted
-carrier bytes. The published POEM v1 binding retains its frozen mapping. ADTP
-remains on hold.
+Existing Telex and Film APIs retain their current mapping. The opt-in cutover
+API covers reading, logical-record reprojection, and canonical carrier output
+from records that have already been projected. It does not parse AEON source or
+authorize durable release of converted carriers. The published POEM v1 binding
+retains its frozen mapping. ADTP remains on hold.
 
 Build the adapter from this repository root.
 
@@ -190,10 +191,74 @@ python3 runners/run_aes_header_cutover.py \
   --case reproject-tagged-nodes-reverse
 ```
 
-Together with the reader subset, Rust passes 21 of 33 candidate cases in 27
-adapter calls. This remains experimental (`stable_conformance_claim=false`).
-Source projection and carrier writing, migration evidence, and staged release
-need separate qualification.
+Together with the reader subset, this reprojection selection accounts for 21
+of 33 candidate cases in 27 adapter calls. The carrier output case below adds
+to that selection. This remains experimental
+(`stable_conformance_claim=false`).
+
+### Pinned carrier output
+
+`header_cutover::write_telex` and `header_cutover::write_film` take the same
+trusted input and route mapping commitments as the readers. They validate the
+complete logical record stream under that mapping before returning canonical
+carrier bytes. Film also requires an explicit layout revision. Its historical
+layout accepts scalar and container records shared by both layouts; tagged
+`NodeLiteral` records require the tagged layout. The output is an in-memory
+value owned by the caller, with no external release or staging sink.
+
+```rust
+use aes_telex::{TelexLimits, TelexRecord, film::{FilmLimits, FilmStream}, header_cutover};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let revised = header_cutover::REVISED_HEADER_MAPPING_REVISION;
+    let context = header_cutover::Context {
+        input_mapping_revision: Some(revised),
+        route_mapping_revision: Some(revised),
+        require_document_projection: true,
+    };
+    let records = vec![TelexRecord::new(vec![
+        ("header".into(), "$.poem".into()),
+        ("kind".into(), "ObjectNode".into()),
+    ])];
+    let telex = header_cutover::write_telex(
+        &records, &context, Some("aes.complete.v1"), Some("aeon.document.v1"),
+        &[], &TelexLimits::default(),
+    )?;
+    let stream = FilmStream {
+        profile: "aes.complete.v1".into(), profile_explicit: true,
+        projection: Some("aeon.document.v1".into()), projection_explicit: true,
+        records,
+    };
+    let film = header_cutover::write_film(
+        &stream, &context, Some(header_cutover::LEGACY_FILM_LAYOUT_REVISION),
+        &[], &FilmLimits::default(), &TelexLimits::default(),
+    )?;
+    assert_eq!(
+        header_cutover::read_telex(&telex, &context, &[], &TelexLimits::default())?
+            .native_addresses,
+        [r#"$.<"aeon">.poem"#],
+    );
+    assert!(!film.is_empty());
+    Ok(())
+}
+```
+
+The native tests compare exact Telex and Film bytes for the overlapping legacy
+address and the revised header/body collision, then read both carriers under
+their selected pins. The experimental CTS `overlap-legacy-mode` case adds a
+canonical Film round trip. Together with the earlier reader and reprojection
+subset, Rust passes 22 of 33 candidate cases in 30 adapter calls. The other
+candidate cases still need source projection, migration-evidence admission, and
+staged output qualification. `stable_conformance_claim=false` remains in force.
+
+From the pinned CTS checkout, run the additional case with the same `AES_CHECKOUT`
+used above:
+
+```sh
+python3 runners/run_aes_header_cutover.py \
+  --sut "'$AES_CHECKOUT/implementations/rust/target/debug/examples/header_cutover_reader_cts'" \
+  --case overlap-legacy-mode
+```
 
 [cutover-spec]: https://github.com/aeonite-org/aeonite-specs/blob/197989f5f30a7181dd57f794f4ffdb96ea02a127/sources/aes/v1/aes-header-projection-cutover-v1.aeon
 [reader-cts]: https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f

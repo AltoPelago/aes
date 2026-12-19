@@ -323,9 +323,43 @@ pub fn encode_film_with_limits(
     film_limits: &FilmLimits,
     aes_limits: &TelexLimits,
 ) -> Result<Vec<u8>, FilmError> {
-    validate_context(stream)?;
-    validate_stream(stream, registered_fields, aes_limits, 0)?;
+    encode_film_with_mapping_and_limits(
+        stream,
+        registered_fields,
+        film_limits,
+        aes_limits,
+        None,
+        FilmLayout::Tagged,
+    )
+}
 
+pub(crate) fn encode_film_with_header_mapping_and_limits(
+    stream: &FilmStream,
+    registered_fields: &[&str],
+    film_limits: &FilmLimits,
+    aes_limits: &TelexLimits,
+    mapping: crate::header_cutover::HeaderMapping,
+    layout: FilmLayout,
+) -> Result<Vec<u8>, FilmError> {
+    encode_film_with_mapping_and_limits(
+        stream,
+        registered_fields,
+        film_limits,
+        aes_limits,
+        Some(mapping),
+        layout,
+    )
+}
+
+fn encode_film_with_mapping_and_limits(
+    stream: &FilmStream,
+    registered_fields: &[&str],
+    film_limits: &FilmLimits,
+    aes_limits: &TelexLimits,
+    mapping: Option<crate::header_cutover::HeaderMapping>,
+    layout: FilmLayout,
+) -> Result<Vec<u8>, FilmError> {
+    validate_context(stream)?;
     let mut context_size = FILM_V1_PREAMBLE.len().saturating_add(1);
     if stream.profile_explicit {
         context_size = checked_encoded_size(
@@ -377,6 +411,35 @@ pub fn encode_film_with_limits(
         None,
         "sizing-plan",
     )?;
+    if let Some(mapping) = mapping {
+        film_validation_result(
+            crate::validate_record_views_for_header_mapping(
+                &stream.records,
+                &stream.profile,
+                stream.projection.as_deref(),
+                registered_fields,
+                aes_limits,
+                Some(mapping),
+            ),
+            0,
+        )?;
+    } else {
+        validate_stream(stream, registered_fields, aes_limits, 0)?;
+    }
+    if layout == FilmLayout::Legacy
+        && let Some(index) = stream
+            .records
+            .iter()
+            .position(|record| record.get("kind") == Some("NodeLiteral"))
+    {
+        return Err(film_error(
+            "FILM_INVALID_KIND",
+            0,
+            Some(index),
+            "kind",
+            "Tagged NodeLiteral records cannot use the legacy Film layout",
+        ));
+    }
     let mut payload_sizes = Vec::new();
     payload_sizes
         .try_reserve_exact(stream.records.len())
