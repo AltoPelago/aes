@@ -1,8 +1,8 @@
 use aes_telex::film::{FilmLimits, FilmStream, decode_film};
 use aes_telex::header_cutover::{
-    self, Context, LEGACY_FILM_LAYOUT_REVISION, LEGACY_HEADER_MAPPING_REVISION, MigrationEvidence,
-    REVISED_HEADER_MAPPING_REVISION, ReadError, ReprojectionContext, TAGGED_FILM_LAYOUT_REVISION,
-    VerifiedMappingBinding,
+    self, CANONICAL_HEADER_MAPPING_REVISION, Context, LEGACY_FILM_LAYOUT_REVISION,
+    LEGACY_HEADER_MAPPING_REVISION, MigrationEvidence, REVISED_HEADER_MAPPING_REVISION, ReadError,
+    ReprojectionContext, TAGGED_FILM_LAYOUT_REVISION, VerifiedMappingBinding,
 };
 use aes_telex::{
     AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, ClarifierKind, DatatypeClarifier,
@@ -18,6 +18,11 @@ const LEGACY: Context<'_> = Context {
 const REVISED: Context<'_> = Context {
     input_mapping_revision: Some(REVISED_HEADER_MAPPING_REVISION),
     route_mapping_revision: Some(REVISED_HEADER_MAPPING_REVISION),
+    require_document_projection: false,
+};
+const CANONICAL: Context<'_> = Context {
+    input_mapping_revision: Some(CANONICAL_HEADER_MAPPING_REVISION),
+    route_mapping_revision: Some(CANONICAL_HEADER_MAPPING_REVISION),
     require_document_projection: false,
 };
 const PROJECTION: Option<&str> = Some(AEON_DOCUMENT_PROJECTION);
@@ -60,6 +65,34 @@ fn logical(records: &[TelexRecord], profile: &str) -> Result<(), ReadError> {
         &[],
         &TelexLimits::default(),
     )
+}
+
+#[test]
+fn canonical_pin_selects_revised_mapping_but_cannot_mix_with_proposal_pin() {
+    let records = vec![row(&[("header", "$.poem"), ("kind", "ObjectNode")])];
+    header_cutover::validate_records(
+        &records,
+        &CANONICAL,
+        COMPLETE_AES_PROFILE,
+        PROJECTION,
+        &[],
+        &TelexLimits::default(),
+    )
+    .expect("canonical pin accepts revised header");
+    let mixed = Context {
+        route_mapping_revision: Some(REVISED_HEADER_MAPPING_REVISION),
+        ..CANONICAL
+    };
+    let error = header_cutover::validate_records(
+        &records,
+        &mixed,
+        COMPLETE_AES_PROFILE,
+        PROJECTION,
+        &[],
+        &TelexLimits::default(),
+    )
+    .expect_err("different exact revision must be rejected");
+    assert_eq!(error.code(), "AES_COMPAT_MAPPING_MISMATCH");
 }
 
 fn staged_stream(records: Vec<TelexRecord>) -> FilmStream {

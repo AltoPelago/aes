@@ -20,6 +20,7 @@ use crate::{
 
 pub const LEGACY_HEADER_MAPPING_REVISION: &str = "7a38fe417835c107e5a0539062120fdccb379bff";
 pub const REVISED_HEADER_MAPPING_REVISION: &str = "197989f5f30a7181dd57f794f4ffdb96ea02a127";
+pub const CANONICAL_HEADER_MAPPING_REVISION: &str = "08397dcbd5a77ab3357906befac4757b9c07496e";
 pub const LEGACY_FILM_LAYOUT_REVISION: &str = "242daa4214237cdc70d512b593c126615ab0556b";
 pub const TAGGED_FILM_LAYOUT_REVISION: &str = "7fd63f608aaa5925af21a49e5285ddc29f6910e6";
 
@@ -231,13 +232,15 @@ fn mapping(context: &Context<'_>) -> Result<HeaderMapping, ReadError> {
     let resolve = |pin| match pin {
         LEGACY_HEADER_MAPPING_REVISION => Ok(HeaderMapping::Legacy),
         REVISED_HEADER_MAPPING_REVISION => Ok(HeaderMapping::Revised),
+        CANONICAL_HEADER_MAPPING_REVISION => Ok(HeaderMapping::Revised),
         _ => Err(ReadError::Context {
             code: "AES_COMPAT_UNSUPPORTED_CONTRACT",
             detail: "The input or route names an unsupported mapping revision",
         }),
     };
     let selected = resolve(input)?;
-    if selected != resolve(route)? {
+    let routed = resolve(route)?;
+    if input != route || selected != routed {
         return Err(ReadError::Context {
             code: "AES_COMPAT_MAPPING_MISMATCH",
             detail: "The input and route commit to different mapping revisions",
