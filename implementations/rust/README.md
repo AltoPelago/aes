@@ -50,6 +50,13 @@ surface for parsing, registered fields, and generic Telex tooling.
 The default stream contains body events only. The optional
 `aeon.document.v1` projection adds flat `header` records in a disjoint address
 plane; it remains independent of the complete/partial AES profile selection.
+In this checkout, ordinary Telex validation and writing use the revised v1
+header mapping: `header=$.poem` names the `poem` header member. The same
+textual spelling in `path` remains a body address. A quoted first member
+`header=$.["aeon:poem"]` names the literal `aeon:poem` header member under
+the revised mapping; it does not select the legacy shorthand. The explicit
+`header_cutover` reader and writer remain available for pinned legacy
+artifacts. Film's ordinary mapping is unchanged by this Telex step.
 Optional source provenance is record-local: `origin` may stand alone, while
 `span` requires a canonical SHA-256 origin.
 `audit_aes_source_provenance` verifies exact retained bytes, valid UTF-8, range
@@ -114,8 +121,9 @@ historically pinned provider for semantic admission of archived tagless
 node forms. Keep the out-of-band revision pins attached to read results
 stored or handed to another component.
 
-Existing Telex and Film APIs retain their current mapping. The opt-in cutover
-API covers reading, logical-record reprojection, and canonical carrier output
+Ordinary Telex validation and writing use the revised mapping in this checkout;
+ordinary Film APIs retain their current mapping. The opt-in cutover API covers
+reading, logical-record reprojection, and canonical carrier output
 from records that have already been projected. It does not parse AEON source or
 authorize durable release of converted carriers. The published POEM v1 binding
 retains its frozen mapping. ADTP remains on hold.

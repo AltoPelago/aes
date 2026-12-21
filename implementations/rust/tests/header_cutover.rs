@@ -68,6 +68,63 @@ fn logical(records: &[TelexRecord], profile: &str) -> Result<(), ReadError> {
 }
 
 #[test]
+fn default_telex_validation_uses_revised_header_members() {
+    let limits = TelexLimits::default();
+    let revised = telex("header=$.poem\nkind=ObjectNode");
+    assert!(validate_telex(&revised, &[]).expect("Telex framing").valid);
+    let encoded = aes_telex::encode_telex_with_projection_and_limits(
+        &[row(&[("header", "$.poem"), ("kind", "ObjectNode")])],
+        None,
+        PROJECTION,
+        &limits,
+    )
+    .expect("default Telex writer accepts revised header");
+    assert_eq!(encoded, telex("header=$.poem\nkind=ObjectNode"));
+    assert!(header_cutover::read_telex(&revised, &REVISED, &[], &limits).is_ok());
+    assert_eq!(
+        header_cutover::read_telex(&revised, &LEGACY, &[], &limits)
+            .expect_err("legacy mapping requires a synthetic root member")
+            .code(),
+        "AES_INVALID_HEADER_PATH"
+    );
+
+    // The old spelling remains a valid *literal* revised header member.
+    // An explicitly pinned legacy reader assigns it a different native address.
+    let overlapping = telex("header=$.[\"aeon:poem\"]\nkind=ObjectNode");
+    assert!(
+        validate_telex(&overlapping, &[])
+            .expect("Telex framing")
+            .valid
+    );
+    assert_eq!(
+        header_cutover::read_telex(&overlapping, &REVISED, &[], &limits)
+            .expect("revised literal member")
+            .native_addresses,
+        [r#"$.<"aeon">.["aeon:poem"]"#]
+    );
+    assert_eq!(
+        header_cutover::read_telex(&overlapping, &LEGACY, &[], &limits)
+            .expect("legacy synthetic member")
+            .native_addresses,
+        [r#"$.<"aeon">.poem"#]
+    );
+
+    assert!(
+        validate_telex(&telex("header=$.[\"\"]\nkind=ObjectNode"), &[])
+            .expect("Telex framing")
+            .valid
+    );
+    let invalid =
+        validate_telex(&telex("header=$.[0]\nkind=ObjectNode"), &[]).expect("Telex framing");
+    assert!(
+        invalid
+            .diagnostics
+            .iter()
+            .any(|item| item.code == "AES_INVALID_HEADER_PATH")
+    );
+}
+
+#[test]
 fn canonical_pin_selects_revised_mapping_but_cannot_mix_with_proposal_pin() {
     let records = vec![row(&[("header", "$.poem"), ("kind", "ObjectNode")])];
     header_cutover::validate_records(
@@ -1077,7 +1134,7 @@ fn revised_keys_are_canonical_and_header_identity_is_distinct_from_body() {
             "$.poem",
         ]
     );
-    assert!(!validate_telex(&wire, &[]).expect("legacy syntax").valid);
+    assert!(validate_telex(&wire, &[]).expect("Telex syntax").valid);
     for header in [
         "$",
         "$[0]",
@@ -1314,7 +1371,7 @@ fn enforces_tag_identity_event_count_and_datatype_guards() {
     assert_eq!(items[0].code, "AES_DATATYPE_LIMIT");
     assert_eq!(validate(build(1)).code(), "AES_LIMIT_EXCEEDED");
 
-    let legacy = aes_telex::validate_telex_records_with_projection_and_limits(
+    let default = aes_telex::validate_telex_records_with_projection_and_limits(
         &[TelexRecord::with_datatype(
             row(&[("header", r#"$.["aeon:poem"]"#), ("kind", "ObjectNode")])
                 .fields()
@@ -1327,16 +1384,12 @@ fn enforces_tag_identity_event_count_and_datatype_guards() {
         &limits,
     );
     assert_eq!(
-        legacy
+        default
             .diagnostics
             .iter()
             .map(|item| item.code)
             .collect::<Vec<_>>(),
-        [
-            "AES_DATATYPE_LIMIT",
-            "AES_LIMIT_EXCEEDED",
-            "AES_LIMIT_EXCEEDED"
-        ],
+        ["AES_DATATYPE_LIMIT"],
     );
 }
 
