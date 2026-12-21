@@ -1,14 +1,16 @@
 # Rust Telex reference implementation
 
-Version 0.4.1 prepares empty intrinsic node tags for AEON 0.18.1. Telex uses
-`tag=` and Film uses a zero-length tag field. Node records still require a
-tag and attach content directly at indexed paths. Migrate older node-head
-carriers before using this version.
+Version 0.5.0 switches ordinary Rust Telex validation to the revised v1
+header mapping. `header=$.poem` names the `poem` header member; the former
+`header=$.["aeon:poem"]` spelling names a distinct literal member under this
+mapping. Explicitly pinned legacy readers remain available for old carriers.
+Ordinary Film retains its existing mapping. Node records require a tag and
+attach content directly at indexed paths.
 
-After the signed-tag workflow publishes 0.4.1, add the exact version:
+After the signed-tag workflow publishes 0.5.0, add the exact version:
 
 ```bash
-cargo add altopelago-aes-telex@=0.4.1
+cargo add altopelago-aes-telex@=0.5.0
 ```
 
 The package name is `altopelago-aes-telex`; Rust code imports its library as

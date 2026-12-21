@@ -135,7 +135,7 @@ jobs:
           use aes_telex::film::{
               FilmLimits, FilmStream, decode_film_with_limits, encode_film_with_limits,
           };
-          use aes_telex::{AES_EVENT_CONTRACT, TELEX_VERSION, TelexLimits, parse_telex};
+          use aes_telex::{AES_EVENT_CONTRACT, TELEX_VERSION, TelexLimits, parse_telex, validate_telex};
 
           fn typed_stream(datatype: &str) -> FilmStream {
               let parsed = parse_telex(&format!(
@@ -159,6 +159,11 @@ jobs:
               )
               .expect("published crate should parse canonical Telex");
               assert_eq!(parsed.records.len(), 1);
+
+              let revised = "telex.aes=1\nprojection=aeon.document.v1\n\nheader=$.poem\nkind=ObjectNode\n";
+              assert!(validate_telex(revised, &[])
+                  .expect("published crate should parse revised Telex")
+                  .valid);
 
               let tagged = parse_telex(
                   "telex.aes=1\n\npath=$.tag\nkind=NodeLiteral\ntag=tag\n\npath=$.tag[0]\nkind=StringLiteral\nvalue=child\n",

@@ -9,6 +9,17 @@ package, `@altopelago/aeon-aes`, is released from the
 Package versions are independent of the AES event-contract, Telex wire-format,
 Film wire-format, and CTS snapshot versions. See [VERSIONING.md](./VERSIONING.md).
 
+## 0.5.0 Rust Telex header cutover
+
+This release changes ordinary Rust Telex validation to the canonical v1 header
+mapping. Keep the existing immutable CTS claim set: it does not assert the new
+AEON source projection. The signed-tag workflow must pass the revised-header
+registry-consumer check before Rust AEON adopts the published crate. Ordinary
+Film still uses its existing mapping. After the reviewed release PR merges and
+main checks pass, publish from a signed annotated `aes-telex/v0.5.0` tag on
+the exact checked main commit. Confirm the registry artifact and clean-consumer
+job before updating downstream dependencies.
+
 ## 0.4.0 stable preparation
 
 The exact 0.4.0-rc.1 registry release qualified the revised node model.

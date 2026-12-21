@@ -4,6 +4,17 @@ Notable changes to the public AES reference repository are documented here.
 Contract versions, CTS snapshots, and implementation/package versions remain
 independent as described in [VERSIONING.md](./VERSIONING.md).
 
+## 0.5.0 - 2026-12-22
+
+- Switch ordinary Rust Telex validation and writing to the revised v1 header
+  mapping. `header=$.poem` names the `poem` header member; quoted
+  `header=$.["aeon:poem"]` names a distinct literal member. Explicitly pinned
+  legacy reads remain available through `header_cutover`. Ordinary Film keeps
+  its existing mapping in this release.
+- Keep the AES events, Telex and Film wire identifiers and existing immutable
+  CTS claims unchanged. The mapping change requires downstream Rust AEON to
+  update its source projection before adopting this crate version.
+
 ## 0.4.1 - 2026-12-01
 
 - Accept a present empty intrinsic tag on a node in AES, Telex and Film. A
