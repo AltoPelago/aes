@@ -2968,12 +2968,13 @@ fn encode_record_views_impl<R: RecordView>(
         ));
     }
     if validate_aes {
-        let validation = validate_record_views_with_projection_and_limits(
+        let validation = validate_record_views_for_header_mapping(
             records,
             profile.unwrap_or(COMPLETE_AES_PROFILE),
             projection,
             &[],
             limits,
+            Some(header_cutover::HeaderMapping::Revised),
         );
         if let Some((counter, observed, limit)) = validation.diagnostics.iter().find_map(|item| {
             (item.code == "AES_LIMIT_EXCEEDED")
@@ -3184,12 +3185,13 @@ pub fn validate_telex_records_with_projection_and_limits(
     registered_fields: &[&str],
     limits: &TelexLimits,
 ) -> ValidationResult {
-    validate_record_views_with_projection_and_limits(
+    validate_record_views_for_header_mapping(
         records,
         profile,
         projection,
         registered_fields,
         limits,
+        Some(header_cutover::HeaderMapping::Revised),
     )
 }
 
@@ -3200,7 +3202,14 @@ pub fn validate_aes_event_records_with_projection_and_limits(
     projection: Option<&str>,
     limits: &TelexLimits,
 ) -> ValidationResult {
-    validate_record_views_with_projection_and_limits(records, profile, projection, &[], limits)
+    validate_record_views_for_header_mapping(
+        records,
+        profile,
+        projection,
+        &[],
+        limits,
+        Some(header_cutover::HeaderMapping::Revised),
+    )
 }
 
 pub(crate) fn validate_record_views_with_projection_and_limits<R: RecordView>(
