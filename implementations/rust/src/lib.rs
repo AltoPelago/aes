@@ -2974,7 +2974,7 @@ fn encode_record_views_impl<R: RecordView>(
             projection,
             &[],
             limits,
-            Some(header_cutover::HeaderMapping::Revised),
+            header_cutover::HeaderMapping::Revised,
         );
         if let Some((counter, observed, limit)) = validation.diagnostics.iter().find_map(|item| {
             (item.code == "AES_LIMIT_EXCEEDED")
@@ -3185,13 +3185,12 @@ pub fn validate_telex_records_with_projection_and_limits(
     registered_fields: &[&str],
     limits: &TelexLimits,
 ) -> ValidationResult {
-    validate_record_views_for_header_mapping(
+    validate_record_views_with_projection_and_limits(
         records,
         profile,
         projection,
         registered_fields,
         limits,
-        Some(header_cutover::HeaderMapping::Revised),
     )
 }
 
@@ -3208,7 +3207,7 @@ pub fn validate_aes_event_records_with_projection_and_limits(
         projection,
         &[],
         limits,
-        Some(header_cutover::HeaderMapping::Revised),
+        header_cutover::HeaderMapping::Revised,
     )
 }
 
@@ -3225,7 +3224,7 @@ pub(crate) fn validate_record_views_with_projection_and_limits<R: RecordView>(
         projection,
         registered_fields,
         limits,
-        None,
+        header_cutover::HeaderMapping::Revised,
     )
 }
 
@@ -3235,7 +3234,7 @@ fn validate_record_views_for_header_mapping<R: RecordView>(
     projection: Option<&str>,
     registered_fields: &[&str],
     limits: &TelexLimits,
-    mapping: Option<header_cutover::HeaderMapping>,
+    mapping: header_cutover::HeaderMapping,
 ) -> ValidationResult {
     let mut diagnostics = Vec::new();
 
@@ -3344,7 +3343,7 @@ fn prepare_event_candidates<R: RecordView>(
     registered_fields: &[&str],
     limits: &TelexLimits,
     diagnostics: &mut Vec<Diagnostic>,
-    mapping: Option<header_cutover::HeaderMapping>,
+    mapping: header_cutover::HeaderMapping,
 ) -> Vec<EventCandidate> {
     let registered: HashSet<&str> = registered_fields.iter().copied().collect();
     let mut events = Vec::with_capacity(records.len());
@@ -3375,7 +3374,7 @@ fn prepare_event_candidates_into<R: RecordView>(
     body_seen: &mut bool,
     diagnostics: &mut Vec<Diagnostic>,
     events: &mut Vec<EventCandidate>,
-    mapping: Option<header_cutover::HeaderMapping>,
+    mapping: header_cutover::HeaderMapping,
 ) {
     for (offset, event) in records[start_index..].iter().enumerate() {
         let index = start_index + offset;
@@ -3404,16 +3403,6 @@ fn prepare_event_candidates_into<R: RecordView>(
                             .at_record(index, address)
                             .with_field("datatype"),
                     );
-                    if mapping.is_none() {
-                        // Preserve the ordinary validator's secondary diagnostics.
-                        validate_datatype_string_limits(
-                            datatype,
-                            event,
-                            index,
-                            limits,
-                            diagnostics,
-                        );
-                    }
                 }
             }
         }
@@ -3542,10 +3531,10 @@ fn prepare_event_candidates_into<R: RecordView>(
                         Diagnostic::new(
                             "AES_INVALID_HEADER_PATH",
                             match mapping {
-                                None | Some(header_cutover::HeaderMapping::Legacy) => {
+                                header_cutover::HeaderMapping::Legacy => {
                                     "Header paths must begin with a quoted 'aeon:' member"
                                 }
-                                Some(header_cutover::HeaderMapping::Revised) => {
+                                header_cutover::HeaderMapping::Revised => {
                                     "Header paths must begin with a member"
                                 }
                             },
@@ -4773,7 +4762,7 @@ fn record_address<R: RecordView>(record: &R) -> Option<&str> {
 fn is_aeon_header_path(
     path: &str,
     details: &dyn PathDetailsView,
-    mapping: Option<header_cutover::HeaderMapping>,
+    mapping: header_cutover::HeaderMapping,
 ) -> bool {
     let Some(first_member) = details
         .first()
@@ -4781,7 +4770,7 @@ fn is_aeon_header_path(
     else {
         return false;
     };
-    if mapping == Some(header_cutover::HeaderMapping::Revised) {
+    if mapping == header_cutover::HeaderMapping::Revised {
         return true;
     }
     let first = &path[..first_member.prefix_end];

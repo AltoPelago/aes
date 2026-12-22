@@ -248,6 +248,12 @@ Address is one ordinary Film string containing the canonical SANSA address used
 by the selected logical `path` or `header` field. Record-control bit `0` selects
 the address plane; a record cannot carry both fields.
 
+For the revised document mapping, bit 0 set and the UTF-8 address
+`$.version` encode the same binding as Telex `header=$.version`. With bit 0
+clear, the same bytes address the body. Preserve literal member names,
+including `aeon:`. Recompute address and record lengths when converting
+historical documents using a known source mapping. The preamble is unchanged.
+
 Film framing validates length and UTF-8. AES validation owns non-emptiness,
 canonical SANSA syntax, path limits, header-path restrictions, and structural
 meaning. Film v1 has no binary path-segment grammar, prefix compression, or

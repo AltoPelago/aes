@@ -172,6 +172,13 @@ separators apply within and between planes. Semantic validation forbids a
 `header` record after the first `path` record; an empty header plane has no
 marker.
 
+The current document mapping writes the native header binding
+`$.<"aeon">.version` as `header=$.version`. The field selects the namespace.
+`path=$.version` is a separate body binding. Under this mapping
+`header=$.["aeon:version"]` names a literal member. The Telex preamble
+cannot distinguish historical streams from current ones. Bind the input
+mapping from trusted context before interpreting these addresses.
+
 There are no comments. Comments would introduce a second information channel
 and complicate canonicalization.
 

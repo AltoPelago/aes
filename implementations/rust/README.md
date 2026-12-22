@@ -4,10 +4,10 @@ Version 0.5.0 switches ordinary Rust Telex validation to the revised v1
 header mapping. `header=$.poem` names the `poem` header member; the former
 `header=$.["aeon:poem"]` spelling names a distinct literal member under this
 mapping. Explicitly pinned legacy readers remain available for old carriers.
-Ordinary Film retains its existing mapping. Node records require a tag and
-attach content directly at indexed paths.
+In this checkout all Film decoders use the same revised header mapping.
+Node records require a tag and attach content directly at indexed paths.
 
-After the signed-tag workflow publishes 0.5.0, add the exact version:
+To use the published 0.5.0 crate, pin the exact version below.
 
 ```bash
 cargo add altopelago-aes-telex@=0.5.0
@@ -58,7 +58,7 @@ textual spelling in `path` remains a body address. A quoted first member
 `header=$.["aeon:poem"]` names the literal `aeon:poem` header member under
 the revised mapping; it does not select the legacy shorthand. The explicit
 `header_cutover` reader and writer remain available for pinned legacy
-artifacts. Film's ordinary mapping is unchanged by this Telex step.
+artifacts. The Film address uses the same member name with control bit 0 set.
 Optional source provenance is record-local: `origin` may stand alone, while
 `span` requires a canonical SHA-256 origin.
 `audit_aes_source_provenance` verifies exact retained bytes, valid UTF-8, range
@@ -123,12 +123,14 @@ historically pinned provider for semantic admission of archived tagless
 node forms. Keep the out-of-band revision pins attached to read results
 stored or handed to another component.
 
-Ordinary Telex validation and writing use the revised mapping in this checkout;
-ordinary Film APIs retain their current mapping. The opt-in cutover API covers
+Use the same mapping on both sides of a Telex–Film exchange. The 0.5.0
+ordinary Film decoder accepts revised keys, but its path-arena and Candidate C
+decoders still require the old spelling. This checkout aligns those decoders.
+The opt-in cutover API covers
 reading, logical-record reprojection, and canonical carrier output
 from records that have already been projected. It does not parse AEON source or
-authorize durable release of converted carriers. The published POEM v1 binding
-retains its frozen mapping. ADTP remains on hold.
+authorize durable release of converted carriers. Use the historical mapping for
+archived POEM 0.1 exchanges. ADTP remains on hold.
 
 Build the adapter from this repository root.
 
