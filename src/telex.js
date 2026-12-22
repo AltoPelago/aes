@@ -398,6 +398,16 @@ export function validateTelex(input, options = {}) {
 }
 
 export function validateTelexRecords(records, options = {}) {
+  return validateRecords(records, options, false);
+}
+
+// Film's ordinary reader still uses the historical v1 mapping until its
+// separately pinned cutover. Telex and direct AES validation use revised v1.
+export function validateLegacyFilmRecords(records, options = {}) {
+  return validateRecords(records, options, true);
+}
+
+function validateRecords(records, options, legacyHeaderPaths) {
   if (!Array.isArray(records)) {
     throw new TypeError('Telex records must be an array');
   }
@@ -511,10 +521,12 @@ export function validateTelexRecords(records, options = {}) {
           { ...context, field: 'header' },
         ));
       }
-      if (pathDetails !== undefined && !isAeonHeaderPath(address, pathDetails)) {
+      if (pathDetails !== undefined && !isAeonHeaderPath(address, pathDetails, legacyHeaderPaths)) {
         diagnostics.push(diagnostic(
           'AES_INVALID_HEADER_PATH',
-          "Header paths must begin with a quoted 'aeon:' member",
+          legacyHeaderPaths
+            ? "Header paths must begin with a quoted 'aeon:' member"
+            : 'Header paths must begin with a member',
           { ...context, field: 'header' },
         ));
         pathDetails = undefined;
@@ -855,8 +867,9 @@ function recordAddressField(record) {
   return hasPath === hasHeader ? null : hasHeader ? 'header' : 'path';
 }
 
-function isAeonHeaderPath(path, details) {
+function isAeonHeaderPath(path, details, legacyHeaderPaths) {
   if (details.segments[0]?.type !== 'member') return false;
+  if (!legacyHeaderPaths) return true;
   const first = details.prefixes[0];
   if (!first?.startsWith('$.[')) return false;
   try {

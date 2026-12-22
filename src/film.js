@@ -1,6 +1,6 @@
 import {
   COMPLETE_AES_PROFILE,
-  validateTelexRecords,
+  validateLegacyFilmRecords,
 } from './telex.js';
 import { normalizeTelexLimits } from './limits.js';
 
@@ -407,7 +407,7 @@ export class IncrementalFilmDecoder {
 }
 
 function validateDecodedStream(stream, inputBytes, options) {
-  const validation = validateTelexRecords(stream.records, {
+  const validation = validateLegacyFilmRecords(stream.records, {
     profile: stream.profile,
     projection: stream.projection,
     registeredFields: options.registeredFields ?? [],
