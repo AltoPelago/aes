@@ -5,11 +5,22 @@ import {
   DEFAULT_FILM_LIMITS,
   FILM_V1_PREAMBLE,
   FilmDecodeError,
+  IncrementalFilmDecoder,
   decodeFilm,
   decodeFilmSyntax,
   filmV1IsDraft,
   normalizeFilmLimits,
 } from '../src/film.js';
+
+test('Film rejects a reopened header subtree before reporting completion', () => {
+  // Three ObjectNodes at $.a, $.b and $.a.child.
+  const bytes = fromHex('4f5f5fff01021061656f6e2e646f63756d656e742e763106011103242e6106011103242e620c011109242e612e6368696c64');
+  assert.equal(decodeFilmSyntax(bytes).records.length, 3);
+  assert.throws(() => decodeFilm(bytes), { code: 'FILM_AES_INVALID' });
+  const decoder = new IncrementalFilmDecoder();
+  decoder.push(bytes);
+  assert.throws(() => decoder.finish(), { code: 'FILM_AES_INVALID' });
+});
 
 test('Film selects header and body independently of the address spelling', () => {
   // Rust telex_to_film output for a document with two $.version addresses.

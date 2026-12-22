@@ -3637,6 +3637,9 @@ fn finalize_event_candidates<R: RecordView>(
     }
     if projection == Some(AEON_DOCUMENT_PROJECTION) {
         validate_complete_stream(records, &header_events, &header_index, diagnostics);
+        if diagnostics.is_empty() {
+            validate_header_order(records, &header_events, diagnostics);
+        }
     }
     if profile == COMPLETE_AES_PROFILE {
         validate_identity_uniqueness(
@@ -4545,6 +4548,50 @@ fn candidate_path_details<'a, R: RecordView>(
                 None
             }
         })
+}
+
+// Keep the open ancestry as borrowed paths, including for arena-backed records.
+fn validate_header_order<R: RecordView>(
+    records: &[R],
+    events: &[&EventCandidate],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut open: Vec<(&str, Segment)> = Vec::new();
+    for candidate in events {
+        let Some(details) = candidate_path_details(records, candidate) else {
+            continue;
+        };
+        let Some(path) = candidate_address(records, candidate) else {
+            continue;
+        };
+        let Some(last) = details.last() else { continue };
+        let level = details.len() - 1;
+        if let Some(end) = details.parent_prefix_end() {
+            let parent = &path[..end];
+            let sibling_out_of_order = match (open.get(level), last.kind) {
+                (Some((_, prior)), Segment::Attribute) => *prior != Segment::Attribute,
+                // Equal parent and canonical decimal indexes allow exact comparison
+                // without converting an arbitrarily large index to a machine integer.
+                (Some((prior, Segment::Index)), Segment::Index) => {
+                    (prior.len(), *prior) > (path.len(), path)
+                }
+                _ => false,
+            };
+            if open.get(level - 1).map(|entry| entry.0) != Some(parent) || sibling_out_of_order {
+                diagnostics.push(
+                    Diagnostic::new(
+                        "AES_HEADER_ORDER",
+                        "Header records must follow depth-first preorder",
+                    )
+                    .at_record(candidate.index, Some(path))
+                    .with_field("header"),
+                );
+                return;
+            }
+        }
+        open.truncate(level);
+        open.push((path, last.kind));
+    }
 }
 
 fn validate_complete_stream<R: RecordView>(
