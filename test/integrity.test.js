@@ -99,7 +99,7 @@ test('semantic provenance policy excludes source coordinates', () => {
 
 test('body and document scope remain distinct and document scope requires its projection', () => {
   const records = [
-    { header: '$.["aeon:mode"]', kind: 'StringLiteral', value: 'strict' },
+    { header: '$.mode', kind: 'StringLiteral', value: 'strict' },
     { path: '$.a', kind: 'StringLiteral', value: 'x' },
   ];
   const body = computeAesIntegrityDigest(records, {

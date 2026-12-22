@@ -10,6 +10,17 @@ import {
   filmV1IsDraft,
   normalizeFilmLimits,
 } from '../src/film.js';
+import { AEON_DOCUMENT_PROJECTION, validateLegacyFilmRecords } from '../src/telex.js';
+
+test('ordinary Film decoding keeps the historical header mapping', () => {
+  const legacy = { header: '$.["aeon:mode"]', kind: 'StringLiteral', value: 'strict' };
+  const revised = { header: '$.mode', kind: 'StringLiteral', value: 'strict' };
+  const options = { projection: AEON_DOCUMENT_PROJECTION };
+  assert.equal(validateLegacyFilmRecords([legacy], options).valid, true);
+  assert.equal(validateLegacyFilmRecords([revised], options).valid, false);
+  const bytes = fromHex('4f5f5fff01021061656f6e2e646f63756d656e742e76311901010f242e5b2261656f6e3a6d6f6465225d06737472696374');
+  assert.deepEqual(decodeFilm(bytes).records, [legacy]);
+});
 
 test('publishes the Film v1 identity and proposed local limits', () => {
   assert.deepEqual(FILM_V1_PREAMBLE, [0x4f, 0x5f, 0x5f, 0xff, 0x01]);

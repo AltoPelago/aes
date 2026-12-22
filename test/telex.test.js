@@ -434,7 +434,7 @@ test('rejects an empty profile declaration', () => {
 
 test('round-trips an explicit AEON document projection with flat header records', () => {
   const records = [
-    { header: '$.["aeon:mode"]', kind: 'StringLiteral', value: 'strict' },
+    { header: '$.mode', kind: 'StringLiteral', value: 'strict' },
     { path: '$.a', kind: 'NumberLiteral', value: '1' },
   ];
   const encoded = encodeTelex(records, { projection: AEON_DOCUMENT_PROJECTION });
@@ -442,7 +442,7 @@ test('round-trips an explicit AEON document projection with flat header records'
     'telex.aes=1',
     'projection=aeon.document.v1',
     '',
-    'header=$.["aeon:mode"]',
+    'header=$.mode',
     'kind=StringLiteral',
     'value=strict',
     '',
@@ -458,29 +458,55 @@ test('round-trips an explicit AEON document projection with flat header records'
   assert.equal(validateTelex(encoded).valid, true);
 });
 
+test('keeps revised header names and quoted body keys distinct', () => {
+  const records = [
+    { header: '$.poem', kind: 'StringLiteral', value: 'shorthand or structured' },
+    { header: '$.["aeon:poem"]', kind: 'StringLiteral', value: 'literal header name' },
+    { header: '$.["aeon:header"]', kind: 'ObjectNode' },
+    { header: '$.["aeon:header"].poem', kind: 'StringLiteral', value: 'descendant' },
+    { path: '$.["aeon:poem"]', kind: 'StringLiteral', value: 'quoted body key' },
+  ];
+  const options = { projection: AEON_DOCUMENT_PROJECTION };
+  assert.equal(validateTelexRecords(records, options).valid, true);
+  const wire = encodeTelex(records, options);
+  assert.deepEqual(parseTelex(wire).records, records);
+  assert.equal(validateTelex(wire).valid, true);
+  assert.equal(canonicalizeTelex(wire), wire);
+});
+
+test('requires a first header member in revised v1', () => {
+  const options = { projection: AEON_DOCUMENT_PROJECTION, profile: PARTIAL_AES_PROFILE };
+  for (const header of ['$', '$[0]', '$.@.source']) {
+    assert.equal(validateTelexRecords([{ header, kind: 'StringLiteral', value: 'x' }], options).valid, false, header);
+  }
+  assert.equal(validateTelexRecords([
+    { header: '$.["aeon:mode"]', kind: 'StringLiteral', value: 'literal' },
+  ], options).valid, true);
+});
+
 test('keeps nested header completeness separate from body completeness', () => {
   const valid = validateTelexRecords([
-    { header: '$.["aeon:conventions"]', kind: 'ListNode' },
-    { header: '$.["aeon:conventions"][0]', kind: 'StringLiteral', value: 'aeon.gp.security.v1' },
+    { header: '$.conventions', kind: 'ListNode' },
+    { header: '$.conventions[0]', kind: 'StringLiteral', value: 'aeon.gp.security.v1' },
     { path: '$.a.b', kind: 'NumberLiteral', value: '1' },
   ], { profile: PARTIAL_AES_PROFILE, projection: AEON_DOCUMENT_PROJECTION });
   assert.equal(valid.valid, true);
 
   const incomplete = validateTelexRecords([
-    { header: '$.["aeon:conventions"][0]', kind: 'StringLiteral', value: 'aeon.gp.security.v1' },
+    { header: '$.conventions[0]', kind: 'StringLiteral', value: 'aeon.gp.security.v1' },
   ], { profile: PARTIAL_AES_PROFILE, projection: AEON_DOCUMENT_PROJECTION });
   assert.deepEqual(incomplete.diagnostics.map(({ code }) => code), ['AES_MISSING_PARENT']);
 });
 
 test('rejects implicit, ambiguous, and late header records', () => {
   assert.deepEqual(validateTelexRecords([
-    { header: '$.["aeon:mode"]', kind: 'StringLiteral', value: 'strict' },
+    { header: '$.mode', kind: 'StringLiteral', value: 'strict' },
   ]).diagnostics.map(({ code }) => code), ['AES_HEADER_REQUIRES_PROJECTION']);
 
   const invalid = validateTelexRecords([
     { path: '$.a', kind: 'NumberLiteral', value: '1' },
-    { header: '$.["aeon:mode"]', kind: 'StringLiteral', value: 'strict' },
-    { path: '$.b', header: '$.["aeon:profile"]', kind: 'StringLiteral', value: 'x' },
+    { header: '$.mode', kind: 'StringLiteral', value: 'strict' },
+    { path: '$.b', header: '$.profile', kind: 'StringLiteral', value: 'x' },
   ], { projection: AEON_DOCUMENT_PROJECTION });
   assert.deepEqual(invalid.diagnostics.map(({ code }) => code), [
     'AES_HEADER_ORDER',

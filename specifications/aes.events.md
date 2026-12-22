@@ -513,24 +513,31 @@ plus a supplied segment. They must be selected explicitly.
 Default AEON-to-AES projection is body-only. Parsed `aeon:header` and shorthand
 `aeon:*` declarations are not injected into the body stream.
 
-`aeon.document.v1` explicitly adds a flat header control plane. Header records
-use `header` instead of `path`; their canonical address begins with one
-non-empty quoted `aeon:` member:
+`aeon.document.v1` explicitly adds a flat header control plane. Under the
+[revised v1 header mapping](https://github.com/aeonite-org/aeonite-specs/blob/f73c90fc57d4df726e149bee82d5fcc03317c966/sources/aes/v1/aes-header-projection-cutover-v1.aeon),
+header records use `header` instead of `path`; their canonical address starts
+with a decoded first member of the implicit header root:
 
 ```text
-header=$.["aeon:mode"]
+header=$.mode
 kind=StringLiteral
 value=strict
 
-header=$.["aeon:conventions"]
+header=$.conventions
 kind=ListNode
 
-header=$.["aeon:conventions"][0]
+header=$.conventions[0]
 kind=StringLiteral
 value=aeon.gp.security.v1
 ```
 
 Structured and shorthand AEON headers normalize to the same records. Header
+member names are preserved literally: `header=$.["aeon:mode"]` addresses a
+header member named `aeon:mode`, while `path=$.["aeon:mode"]` addresses a body
+member of that name. The same wire address can mean a different member under
+the historical mapping, so external input needs a trusted mapping selection.
+The JavaScript Telex validator uses the revised mapping by default; ordinary
+Film decoding retains the historical mapping pending a separate cutover. Header
 records use the ordinary kind, datatype components, identity, value, and
 provenance fields. They precede body records, preserve source declaration
 order, and use depth-first preorder for descendants.
@@ -657,7 +664,7 @@ Portable local diagnostics use these stable codes; prose is not normative:
 | `AES_MISSING_FIELD` | required `kind` is absent |
 | `AES_UNKNOWN_FIELD` | field is neither core nor registered |
 | `AES_INVALID_PATH` | body address is not canonical |
-| `AES_INVALID_HEADER_PATH` | header address is malformed or lacks its leading quoted `aeon:` member |
+| `AES_INVALID_HEADER_PATH` | header address is malformed or lacks a first member |
 | `AES_HEADER_REQUIRES_PROJECTION` | `header` occurs without `aeon.document.v1` |
 | `AES_HEADER_ORDER` | header record occurs after a body record |
 | `AES_UNKNOWN_KIND` | value kind is not portable |
