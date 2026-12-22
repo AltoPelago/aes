@@ -250,7 +250,7 @@
       "description": "An explicit AEON document projection enables flat header records without making them body events",
       "operation": "parse",
       "input": {
-        "telex": "telex.aes=1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:mode\"]\nkind=StringLiteral\nvalue=strict\n\npath=$.a\nkind=NumberLiteral\nvalue=1\n"
+        "telex": "telex.aes=1\nprojection=aeon.document.v1\n\nheader=$.mode\nkind=StringLiteral\nvalue=strict\n\npath=$.a\nkind=NumberLiteral\nvalue=1\n"
       },
       "expected": {
         "ok": true,
@@ -262,7 +262,7 @@
         "canonical": true,
         "records": [
           {
-            "header": "$.[\"aeon:mode\"]",
+            "header": "$.mode",
             "kind": "StringLiteral",
             "value": "strict"
           },
@@ -280,11 +280,11 @@
       "description": "Canonicalization orders profile before projection and header before other record fields",
       "operation": "canonicalize",
       "input": {
-        "telex": "telex.aes=1\nprojection=aeon.document.v1\nprofile=aes.complete.v1\n\nkind=StringLiteral\nheader=$.[\"aeon:mode\"]\nvalue=strict\n"
+        "telex": "telex.aes=1\nprojection=aeon.document.v1\nprofile=aes.complete.v1\n\nkind=StringLiteral\nheader=$.mode\nvalue=strict\n"
       },
       "expected": {
         "ok": true,
-        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:mode\"]\nkind=StringLiteral\nvalue=strict\n"
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.mode\nkind=StringLiteral\nvalue=strict\n"
       },
       "tags": ["canonicalization", "projection", "field-order"]
     },

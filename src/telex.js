@@ -398,16 +398,6 @@ export function validateTelex(input, options = {}) {
 }
 
 export function validateTelexRecords(records, options = {}) {
-  return validateRecords(records, options, false);
-}
-
-// Film's ordinary reader still uses the historical v1 mapping until its
-// separately pinned cutover. Telex and direct AES validation use revised v1.
-export function validateLegacyFilmRecords(records, options = {}) {
-  return validateRecords(records, options, true);
-}
-
-function validateRecords(records, options, legacyHeaderPaths) {
   if (!Array.isArray(records)) {
     throw new TypeError('Telex records must be an array');
   }
@@ -521,12 +511,10 @@ function validateRecords(records, options, legacyHeaderPaths) {
           { ...context, field: 'header' },
         ));
       }
-      if (pathDetails !== undefined && !isAeonHeaderPath(address, pathDetails, legacyHeaderPaths)) {
+      if (pathDetails !== undefined && pathDetails.segments[0]?.type !== 'member') {
         diagnostics.push(diagnostic(
           'AES_INVALID_HEADER_PATH',
-          legacyHeaderPaths
-            ? "Header paths must begin with a quoted 'aeon:' member"
-            : 'Header paths must begin with a member',
+          'Header paths must begin with a member',
           { ...context, field: 'header' },
         ));
         pathDetails = undefined;
@@ -567,6 +555,7 @@ function validateRecords(records, options, legacyHeaderPaths) {
   }
   if (projection === AEON_DOCUMENT_PROJECTION) {
     validateCompleteStream(headerEvents, diagnostics);
+    if (diagnostics.length === 0) validateHeaderOrder(headerEvents, diagnostics);
   }
   validateIdentityUniqueness(
     profile === COMPLETE_AES_PROFILE
@@ -775,6 +764,30 @@ function validateReferenceTargets(referenceEvents, bodyEvents, diagnostics) {
   }
 }
 
+// A parent must still be open on the preceding record's ancestry.
+// Compare canonical index spellings without rounding large values to Number.
+function validateHeaderOrder(events, diagnostics) {
+  let previous;
+  for (const { index, address, pathDetails } of events) {
+    const depth = pathDetails.segments.length;
+    if (depth > 1) {
+      const parent = pathDetails.prefixes[depth - 2];
+      const sibling = previous?.segments[depth - 1];
+      const kind = pathDetails.segments[depth - 1].type;
+      const prior = previous?.prefixes[depth - 1];
+      if (previous?.prefixes[depth - 2] !== parent
+          || (kind === 'attribute' && sibling && sibling.type !== 'attribute')
+          || (kind === 'index' && sibling?.type === 'index'
+              && (prior.length > address.length || (prior.length === address.length && prior > address)))) {
+        diagnostics.push(diagnostic('AES_HEADER_ORDER', 'Header records must follow depth-first preorder',
+          { record: index, path: address, field: 'header' }));
+        return;
+      }
+    }
+    previous = pathDetails;
+  }
+}
+
 function validateCompleteStream(events, diagnostics) {
   const byPath = new Map();
 
@@ -865,19 +878,6 @@ function recordAddressField(record) {
   const hasPath = typeof record.path === 'string';
   const hasHeader = typeof record.header === 'string';
   return hasPath === hasHeader ? null : hasHeader ? 'header' : 'path';
-}
-
-function isAeonHeaderPath(path, details, legacyHeaderPaths) {
-  if (details.segments[0]?.type !== 'member') return false;
-  if (!legacyHeaderPaths) return true;
-  const first = details.prefixes[0];
-  if (!first?.startsWith('$.[')) return false;
-  try {
-    const member = JSON.parse(first.slice(3, -1));
-    return typeof member === 'string' && member.startsWith('aeon:') && member.length > 5;
-  } catch {
-    return false;
-  }
 }
 
 function diagnostic(code, message, context = {}) {

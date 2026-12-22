@@ -2974,7 +2974,7 @@ fn encode_record_views_impl<R: RecordView>(
             projection,
             &[],
             limits,
-            Some(header_cutover::HeaderMapping::Revised),
+            header_cutover::HeaderMapping::Revised,
         );
         if let Some((counter, observed, limit)) = validation.diagnostics.iter().find_map(|item| {
             (item.code == "AES_LIMIT_EXCEEDED")
@@ -3185,13 +3185,12 @@ pub fn validate_telex_records_with_projection_and_limits(
     registered_fields: &[&str],
     limits: &TelexLimits,
 ) -> ValidationResult {
-    validate_record_views_for_header_mapping(
+    validate_record_views_with_projection_and_limits(
         records,
         profile,
         projection,
         registered_fields,
         limits,
-        Some(header_cutover::HeaderMapping::Revised),
     )
 }
 
@@ -3208,7 +3207,7 @@ pub fn validate_aes_event_records_with_projection_and_limits(
         projection,
         &[],
         limits,
-        Some(header_cutover::HeaderMapping::Revised),
+        header_cutover::HeaderMapping::Revised,
     )
 }
 
@@ -3225,7 +3224,7 @@ pub(crate) fn validate_record_views_with_projection_and_limits<R: RecordView>(
         projection,
         registered_fields,
         limits,
-        None,
+        header_cutover::HeaderMapping::Revised,
     )
 }
 
@@ -3235,7 +3234,7 @@ fn validate_record_views_for_header_mapping<R: RecordView>(
     projection: Option<&str>,
     registered_fields: &[&str],
     limits: &TelexLimits,
-    mapping: Option<header_cutover::HeaderMapping>,
+    mapping: header_cutover::HeaderMapping,
 ) -> ValidationResult {
     let mut diagnostics = Vec::new();
 
@@ -3344,7 +3343,7 @@ fn prepare_event_candidates<R: RecordView>(
     registered_fields: &[&str],
     limits: &TelexLimits,
     diagnostics: &mut Vec<Diagnostic>,
-    mapping: Option<header_cutover::HeaderMapping>,
+    mapping: header_cutover::HeaderMapping,
 ) -> Vec<EventCandidate> {
     let registered: HashSet<&str> = registered_fields.iter().copied().collect();
     let mut events = Vec::with_capacity(records.len());
@@ -3375,7 +3374,7 @@ fn prepare_event_candidates_into<R: RecordView>(
     body_seen: &mut bool,
     diagnostics: &mut Vec<Diagnostic>,
     events: &mut Vec<EventCandidate>,
-    mapping: Option<header_cutover::HeaderMapping>,
+    mapping: header_cutover::HeaderMapping,
 ) {
     for (offset, event) in records[start_index..].iter().enumerate() {
         let index = start_index + offset;
@@ -3404,16 +3403,6 @@ fn prepare_event_candidates_into<R: RecordView>(
                             .at_record(index, address)
                             .with_field("datatype"),
                     );
-                    if mapping.is_none() {
-                        // Preserve the ordinary validator's secondary diagnostics.
-                        validate_datatype_string_limits(
-                            datatype,
-                            event,
-                            index,
-                            limits,
-                            diagnostics,
-                        );
-                    }
                 }
             }
         }
@@ -3542,10 +3531,10 @@ fn prepare_event_candidates_into<R: RecordView>(
                         Diagnostic::new(
                             "AES_INVALID_HEADER_PATH",
                             match mapping {
-                                None | Some(header_cutover::HeaderMapping::Legacy) => {
+                                header_cutover::HeaderMapping::Legacy => {
                                     "Header paths must begin with a quoted 'aeon:' member"
                                 }
-                                Some(header_cutover::HeaderMapping::Revised) => {
+                                header_cutover::HeaderMapping::Revised => {
                                     "Header paths must begin with a member"
                                 }
                             },
@@ -3648,6 +3637,9 @@ fn finalize_event_candidates<R: RecordView>(
     }
     if projection == Some(AEON_DOCUMENT_PROJECTION) {
         validate_complete_stream(records, &header_events, &header_index, diagnostics);
+        if diagnostics.is_empty() {
+            validate_header_order(records, &header_events, diagnostics);
+        }
     }
     if profile == COMPLETE_AES_PROFILE {
         validate_identity_uniqueness(
@@ -4558,6 +4550,50 @@ fn candidate_path_details<'a, R: RecordView>(
         })
 }
 
+// Keep the open ancestry as borrowed paths, including for arena-backed records.
+fn validate_header_order<R: RecordView>(
+    records: &[R],
+    events: &[&EventCandidate],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut open: Vec<(&str, Segment)> = Vec::new();
+    for candidate in events {
+        let Some(details) = candidate_path_details(records, candidate) else {
+            continue;
+        };
+        let Some(path) = candidate_address(records, candidate) else {
+            continue;
+        };
+        let Some(last) = details.last() else { continue };
+        let level = details.len() - 1;
+        if let Some(end) = details.parent_prefix_end() {
+            let parent = &path[..end];
+            let sibling_out_of_order = match (open.get(level), last.kind) {
+                (Some((_, prior)), Segment::Attribute) => *prior != Segment::Attribute,
+                // Equal parent and canonical decimal indexes allow exact comparison
+                // without converting an arbitrarily large index to a machine integer.
+                (Some((prior, Segment::Index)), Segment::Index) => {
+                    (prior.len(), *prior) > (path.len(), path)
+                }
+                _ => false,
+            };
+            if open.get(level - 1).map(|entry| entry.0) != Some(parent) || sibling_out_of_order {
+                diagnostics.push(
+                    Diagnostic::new(
+                        "AES_HEADER_ORDER",
+                        "Header records must follow depth-first preorder",
+                    )
+                    .at_record(candidate.index, Some(path))
+                    .with_field("header"),
+                );
+                return;
+            }
+        }
+        open.truncate(level);
+        open.push((path, last.kind));
+    }
+}
+
 fn validate_complete_stream<R: RecordView>(
     records: &[R],
     events: &[&EventCandidate],
@@ -4773,7 +4809,7 @@ fn record_address<R: RecordView>(record: &R) -> Option<&str> {
 fn is_aeon_header_path(
     path: &str,
     details: &dyn PathDetailsView,
-    mapping: Option<header_cutover::HeaderMapping>,
+    mapping: header_cutover::HeaderMapping,
 ) -> bool {
     let Some(first_member) = details
         .first()
@@ -4781,7 +4817,7 @@ fn is_aeon_header_path(
     else {
         return false;
     };
-    if mapping == Some(header_cutover::HeaderMapping::Revised) {
+    if mapping == header_cutover::HeaderMapping::Revised {
         return true;
     }
     let first = &path[..first_member.prefix_end];

@@ -304,7 +304,7 @@ fn telex_transcoding_preserves_explicit_context_and_order() {
         "telex.aes=1\n",
         "profile=aes.partial.v1\n",
         "projection=aeon.document.v1\n\n",
-        "header=$.[\"aeon:mode\"]\n",
+        "header=$.mode\n",
         "kind=StringLiteral\n",
         "value=strict\n\n",
         "path=$.answer\n",
@@ -316,6 +316,94 @@ fn telex_transcoding_preserves_explicit_context_and_order() {
         film_to_telex(&film, &[]).expect("Film must transcode"),
         telex
     );
+}
+
+#[test]
+fn header_subtrees_stay_contiguous_even_with_a_partial_body() {
+    for profile in [COMPLETE_AES_PROFILE, PARTIAL_AES_PROFILE] {
+        let document = |paths: &[&str]| {
+            let mut text = format!("telex.aes=1\nprofile={profile}\nprojection=aeon.document.v1\n");
+            for path in paths {
+                let kind = if *path == "$.list" {
+                    "ListNode"
+                } else {
+                    "ObjectNode"
+                };
+                text.push_str(&format!("\nheader={path}\nkind={kind}\n"));
+            }
+            text
+        };
+        for paths in [
+            &["$.a", "$.b", "$.a.child"][..],
+            &["$.a.child", "$.a"],
+            &["$.a", "$.a.x", "$.a.@.meta"],
+            &["$.list", "$.list[1]", "$.list[0]"],
+        ] {
+            let text = document(paths);
+            let result = aes_telex::validate_telex(&text, &[]).expect("valid syntax");
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.code == "AES_HEADER_ORDER")
+            );
+            assert!(telex_to_film(&text, &[]).is_err());
+        }
+        let valid = document(&[
+            "$.a",
+            "$.a.@.meta",
+            "$.a.x",
+            "$.list",
+            "$.list[0]",
+            "$.list[1]",
+        ]);
+        assert!(telex_to_film(&valid, &[]).is_ok());
+    }
+}
+
+#[test]
+fn all_film_readers_preserve_plane_relative_header_members() {
+    use aes_telex::film::decode_film_with_limits_path_arena;
+    use aes_telex::film_candidate_c::decode_film_candidate_c;
+
+    let telex = concat!(
+        "telex.aes=1\nprojection=aeon.document.v1\n\n",
+        "header=$.version\nkind=StringLiteral\nvalue=1\n\n",
+        "header=$.[\"aeon:version\"]\nkind=StringLiteral\nvalue=literal\n\n",
+        "header=$.[\"\"]\nkind=ObjectNode\n\n",
+        "header=$.extra\nkind=NodeLiteral\ntag=extra\n\n",
+        "path=$.version\nkind=StringLiteral\nvalue=body\n"
+    );
+    let expected = FilmStream::from(&aes_telex::parse_telex(telex).expect("parse header fixture"));
+    let bytes = telex_to_film(telex, &[]).expect("encode Film");
+    assert_eq!(
+        film_to_telex(&bytes, &[]).expect("transcode to Telex"),
+        telex
+    );
+    assert_eq!(decode_film(&bytes, &[]).expect("decode Film"), expected);
+    assert_eq!(
+        decode_film_with_limits_path_arena(
+            &bytes,
+            &[],
+            &FilmLimits::default(),
+            &TelexLimits::default()
+        )
+        .expect("decode Film with path arena"),
+        expected
+    );
+    let b = encode_film_candidate_b(&expected, &[]).expect("encode Candidate B");
+    assert_eq!(
+        decode_film_candidate_b(&b, &[]).expect("decode Candidate B"),
+        expected
+    );
+    let c = encode_film_candidate_c(&expected, &[]).expect("encode Candidate C");
+    assert_eq!(
+        decode_film_candidate_c(&c, &[]).expect("decode Candidate C"),
+        expected
+    );
+    for invalid in ["$[0]", "$.<aeon>.version", "$.missing.child"] {
+        assert!(telex_to_film(&telex.replacen("$.version", invalid, 1), &[]).is_err());
+    }
 }
 
 #[test]

@@ -331,7 +331,7 @@
       "description": "Header records are not part of the default body projection",
       "operation": "validate",
       "input": {
-        "telex": "telex.aes=1\n\nheader=$.[\"aeon:mode\"]\nkind=StringLiteral\nvalue=strict\n"
+        "telex": "telex.aes=1\n\nheader=$.mode\nkind=StringLiteral\nvalue=strict\n"
       },
       "expected": {
         "valid": false,
@@ -345,7 +345,7 @@
       "description": "An included header record cannot appear after a body event",
       "operation": "validate",
       "input": {
-        "telex": "telex.aes=1\nprojection=aeon.document.v1\n\npath=$.a\nkind=NumberLiteral\nvalue=1\n\nheader=$.[\"aeon:mode\"]\nkind=StringLiteral\nvalue=strict\n"
+        "telex": "telex.aes=1\nprojection=aeon.document.v1\n\npath=$.a\nkind=NumberLiteral\nvalue=1\n\nheader=$.mode\nkind=StringLiteral\nvalue=strict\n"
       },
       "expected": {
         "valid": false,
@@ -359,7 +359,7 @@
       "description": "A record cannot be both a header record and a body event",
       "operation": "validate",
       "input": {
-        "telex": "telex.aes=1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:mode\"]\npath=$.a\nkind=StringLiteral\nvalue=strict\n"
+        "telex": "telex.aes=1\nprojection=aeon.document.v1\n\nheader=$.mode\npath=$.a\nkind=StringLiteral\nvalue=strict\n"
       },
       "expected": {
         "valid": false,

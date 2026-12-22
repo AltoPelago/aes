@@ -77,11 +77,11 @@ canonical sources.
   v1 rules and the selected profile's structural checks. AEON headers are
   absent by default; `projection=aeon.document.v1` explicitly enables flat
   `header=` control records in a separate address plane. Ordinary JavaScript
-  Telex validation uses the revised v1 header mapping: `header=$.mode` denotes
-  the `mode` header member, while `header=$.["aeon:mode"]` denotes a literal
-  header member of that name. The Film decoder retains its historical mapping
-  pending its separately pinned cutover. Optional provenance
-  uses a record-local `origin=sha256:<digest>` and permits `span` only alongside
+  Telex and Film readers use the revised v1 mapping. `header=$.mode` denotes
+  the `mode` header member, while `header=$.["aeon:mode"]` denotes the literal
+  member `aeon:mode`. Film uses bit 0 to select the header plane and carries
+  the same address as Telex. Neither decoder infers a legacy prefix.
+  Optional provenance uses a record-local `origin=sha256:<digest>` and permits `span` only alongside
   that origin. Its decoder expands compact Telex datatype lines into logical
   `datatype`, `generics`, and `clarifiers` components. Recursive generics are
   guarded by consumer-selected processing limits and are never truncated. The

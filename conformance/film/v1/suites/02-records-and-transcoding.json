@@ -72,17 +72,17 @@
       "id": "film-record-003-header-plane",
       "description": "Record control selects the header plane without changing address syntax",
       "operation": "decode",
-      "input": { "film_hex": "4f5f5fff01021061656f6e2e646f63756d656e742e76311901010f242e5b2261656f6e3a6d6f6465225d06737472696374" },
+      "input": { "film_hex": "4f5f5fff01021061656f6e2e646f63756d656e742e763110010106242e6d6f646506737472696374" },
       "expected": {
         "ok": true,
-        "canonical_hex": "4f5f5fff01021061656f6e2e646f63756d656e742e76311901010f242e5b2261656f6e3a6d6f6465225d06737472696374",
+        "canonical_hex": "4f5f5fff01021061656f6e2e646f63756d656e742e763110010106242e6d6f646506737472696374",
         "stream": {
           "profile": "aes.complete.v1",
           "profile_explicit": false,
           "projection": "aeon.document.v1",
           "projection_explicit": true,
           "records": [
-            { "header": "$.[\"aeon:mode\"]", "kind": "StringLiteral", "value": "strict" }
+            { "header": "$.mode", "kind": "StringLiteral", "value": "strict" }
           ]
         }
       },

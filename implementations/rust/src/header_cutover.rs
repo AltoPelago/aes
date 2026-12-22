@@ -291,7 +291,7 @@ fn validate(
         projection,
         registered_fields,
         limits,
-        Some(mapping),
+        mapping,
     )
 }
 

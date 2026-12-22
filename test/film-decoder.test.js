@@ -5,21 +5,32 @@ import {
   DEFAULT_FILM_LIMITS,
   FILM_V1_PREAMBLE,
   FilmDecodeError,
+  IncrementalFilmDecoder,
   decodeFilm,
   decodeFilmSyntax,
   filmV1IsDraft,
   normalizeFilmLimits,
 } from '../src/film.js';
-import { AEON_DOCUMENT_PROJECTION, validateLegacyFilmRecords } from '../src/telex.js';
 
-test('ordinary Film decoding keeps the historical header mapping', () => {
-  const legacy = { header: '$.["aeon:mode"]', kind: 'StringLiteral', value: 'strict' };
-  const revised = { header: '$.mode', kind: 'StringLiteral', value: 'strict' };
-  const options = { projection: AEON_DOCUMENT_PROJECTION };
-  assert.equal(validateLegacyFilmRecords([legacy], options).valid, true);
-  assert.equal(validateLegacyFilmRecords([revised], options).valid, false);
-  const bytes = fromHex('4f5f5fff01021061656f6e2e646f63756d656e742e76311901010f242e5b2261656f6e3a6d6f6465225d06737472696374');
-  assert.deepEqual(decodeFilm(bytes).records, [legacy]);
+test('Film rejects a reopened header subtree before reporting completion', () => {
+  // Three ObjectNodes at $.a, $.b and $.a.child.
+  const bytes = fromHex('4f5f5fff01021061656f6e2e646f63756d656e742e763106011103242e6106011103242e620c011109242e612e6368696c64');
+  assert.equal(decodeFilmSyntax(bytes).records.length, 3);
+  assert.throws(() => decodeFilm(bytes), { code: 'FILM_AES_INVALID' });
+  const decoder = new IncrementalFilmDecoder();
+  decoder.push(bytes);
+  assert.throws(() => decoder.finish(), { code: 'FILM_AES_INVALID' });
+});
+
+test('Film selects header and body independently of the address spelling', () => {
+  // Rust telex_to_film output for a document with two $.version addresses.
+  const bytes = fromHex('4f5f5fff01021061656f6e2e646f63756d656e742e76310e010109242e76657273696f6e013111000109242e76657273696f6e04626f6479');
+  assert.deepEqual(decodeFilm(bytes).records, [
+    { header: '$.version', kind: 'StringLiteral', value: '1' },
+    { path: '$.version', kind: 'StringLiteral', value: 'body' },
+  ]);
+  const literal = fromHex('4f5f5fff01021061656f6e2e646f63756d656e742e76311901010f242e5b2261656f6e3a6d6f6465225d06737472696374');
+  assert.equal(decodeFilm(literal).records[0].header, '$.["aeon:mode"]');
 });
 
 test('publishes the Film v1 identity and proposed local limits', () => {

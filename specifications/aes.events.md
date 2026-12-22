@@ -536,8 +536,7 @@ member names are preserved literally: `header=$.["aeon:mode"]` addresses a
 header member named `aeon:mode`, while `path=$.["aeon:mode"]` addresses a body
 member of that name. The same wire address can mean a different member under
 the historical mapping, so external input needs a trusted mapping selection.
-The JavaScript Telex validator uses the revised mapping by default; ordinary
-Film decoding retains the historical mapping pending a separate cutover. Header
+Telex and Film use this revised mapping by default. Header
 records use the ordinary kind, datatype components, identity, value, and
 provenance fields. They precede body records, preserve source declaration
 order, and use depth-first preorder for descendants.

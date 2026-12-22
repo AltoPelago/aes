@@ -433,7 +433,7 @@ fn encode_film_with_mapping_and_limits(
                     stream.projection.as_deref(),
                     registered_fields,
                     aes_limits,
-                    Some(mapping),
+                    mapping,
                 ),
                 0,
             )?;
