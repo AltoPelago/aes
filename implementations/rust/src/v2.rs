@@ -177,7 +177,12 @@ impl Reader {
     }
     pub fn push(&mut self, bytes: &[u8]) -> Result<(), Error> {
         let (cap, code) = match self.carrier {
-            Carrier::Film => (self.physical.max_input_bytes, "FILM_LIMIT_EXCEEDED"),
+            Carrier::Film => (
+                self.physical
+                    .max_input_bytes
+                    .min(self.physical.max_buffered_bytes),
+                "FILM_LIMIT_EXCEEDED",
+            ),
             Carrier::Telex => (self.limits.max_input_bytes, "TELEX_LIMIT_EXCEEDED"),
         };
         if self.failed || bytes.len() > cap.saturating_sub(self.data.len()) {

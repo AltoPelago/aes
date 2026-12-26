@@ -946,20 +946,6 @@ function lowerHex(bytes) {
   return output;
 }
 
-function writeUleb(input) {
-  let value = BigInt(input);
-  if (value < 0n || value > 0xffffffffffffffffn) {
-    throw filmError('FILM_INTEGER_OVERFLOW', 0, null, 'integer', 'Expected an unsigned 64-bit integer');
-  }
-  const bytes = [];
-  while (value >= 0x80n) {
-    bytes.push(Number(value & 0x7fn) | 0x80);
-    value >>= 7n;
-  }
-  bytes.push(Number(value));
-  return Buffer.from(bytes);
-}
-
 const CORE_FIELDS = new Set([
   'path', 'header', 'kind', 'tag', 'datatype', 'generics', 'clarifiers', 'identity', 'origin', 'span', 'value',
 ]);
@@ -969,38 +955,88 @@ export function encodeFilm(records, options = {}) {
   const layout = filmLayout(options);
   const limits = normalizeFilmLimits(options);
   const { profile, projection } = options;
-  if (layout.version === 1
+  const aesLimits = normalizeAesLimits(options);
+  if (layout.version === 1 && records.length <= aesLimits.maxEvents
       && records.some(row => (row instanceof Map ? row.get('kind') : row?.kind) === 'ProseLiteral')) {
     throw Object.assign(new Error('Film 1 cannot carry prose'), { code: 'unsupported-kind' });
   }
-  requireValidEvents(validateTelexRecords(records, { ...options, limits: normalizeAesLimits(options) }));
+  requireValidEvents(validateTelexRecords(records, { ...options, limits: aesLimits }));
+  if (profile === null || projection === null) throw new TypeError('Omit absent context fields');
+
+  // Size the complete frame before allocating or copying any payload bytes.
+  // The only buffered lengths are one number per record and descriptor.
+  const lengths = [];
+  let output;
+  let slot = 0;
+  let offset = 0;
+
+  function byte(value) {
+    if (output) output[offset] = value;
+    offset++;
+  }
+
+  function integer(input) {
+    let value = BigInt(input);
+    if (value < 0n || value > 0xffffffffffffffffn) {
+      throw filmError('FILM_INTEGER_OVERFLOW', offset, null, 'integer', 'Expected an unsigned 64-bit integer');
+    }
+    while (value >= 0x80n) {
+      byte(Number(value & 0x7fn) | 0x80);
+      value >>= 7n;
+    }
+    byte(Number(value));
+  }
 
   function field(value) {
-    if (typeof value === 'string' && !value.isWellFormed()) {
-      throw filmError('FILM_INVALID_UTF8', 0, null, 'field', 'Invalid Unicode scalar');
+    if (!value.isWellFormed()) {
+      throw filmError('FILM_INVALID_UTF8', offset, null, 'field', 'Invalid Unicode scalar');
     }
-    const bytes = Buffer.from(value);
-    enforceFilmLimit('max_field_bytes', bytes.length, limits.maxFieldBytes, { component: 'field' });
-    return Buffer.concat([writeUleb(bytes.length), bytes]);
+    const size = Buffer.byteLength(value);
+    enforceFilmLimit('max_field_bytes', size, limits.maxFieldBytes, { component: 'field' });
+    integer(size);
+    if (output) output.write(value, offset, size, 'utf8');
+    offset += size;
+  }
+
+  function framed(write, record) {
+    const index = slot++;
+    if (output) integer(lengths[index]);
+    else enforceFilmLimit('max_buffered_bytes', slot * 8, limits.maxBufferedBytes, { component: 'sizing-plan' });
+    const start = offset;
+    write();
+    const size = offset - start;
+    if (record === undefined) {
+      enforceFilmLimit('max_field_bytes', size, limits.maxFieldBytes, { component: 'descriptor' });
+    } else {
+      enforceFilmLimit('max_record_bytes', size, limits.maxRecordBytes, { record, component: 'record' });
+      enforceFilmLimit('max_buffered_bytes', size, limits.maxBufferedBytes, { record, component: 'record' });
+    }
+    if (!output) {
+      lengths[index] = size;
+      // During sizing the prefix can be counted after the body.
+      integer(size);
+    } else if (size !== lengths[index]) {
+      throw new TypeError('Film record changed during encoding');
+    }
   }
 
   function descriptor({ datatype, generics, clarifiers }) {
-    const parts = [field(datatype), writeUleb(generics.length)];
-    for (const generic of generics) parts.push(Buffer.of(0), descriptor(generic));
-    parts.push(writeUleb(clarifiers.length));
-    for (const { kind, value } of clarifiers) parts.push(Buffer.of(kind === 'StringLiteral' ? 1 : 2), field(value));
-    return field(Buffer.concat(parts));
+    framed(() => {
+      field(datatype);
+      integer(generics.length);
+      for (const generic of generics) {
+        byte(0);
+        descriptor(generic);
+      }
+      integer(clarifiers.length);
+      for (const { kind, value } of clarifiers) {
+        byte(kind === 'StringLiteral' ? 1 : 2);
+        field(value);
+      }
+    });
   }
 
-  if (profile === null || projection === null) throw new TypeError('Omit absent context fields');
-  const context = (profile !== undefined ? CONTEXT_PROFILE : 0)
-    | (projection !== undefined ? CONTEXT_PROJECTION : 0);
-  const parts = [Buffer.from(layout.preamble), Buffer.of(context)];
-  if (profile !== undefined) parts.push(field(profile));
-  if (projection !== undefined) parts.push(field(projection));
-  let size = parts.reduce((sum, part) => sum + part.length, 0);
-  enforceFilmLimit('max_input_bytes', size, limits.maxInputBytes, { component: 'stream' });
-  for (const [index, item] of records.entries()) {
+  function writeRecord(item, index) {
     const row = item instanceof Map ? Object.fromEntries(item) : item;
     const control = (Object.hasOwn(row, 'header') ? RECORD_HEADER : 0)
       | (Object.hasOwn(row, 'datatype') ? RECORD_DATATYPE : 0)
@@ -1008,29 +1044,48 @@ export function encodeFilm(records, options = {}) {
       | (Object.hasOwn(row, 'origin') ? RECORD_ORIGIN : 0)
       | (Object.hasOwn(row, 'span') ? RECORD_SPAN : 0);
     const code = layout.kinds.indexOf(row.kind) + 1;
-    if (!code) throw filmError('FILM_INVALID_KIND', size, index, 'kind', 'Unknown Film record kind');
-    const body = [Buffer.of(control, code), field(row.header ?? row.path)];
-    if (control & RECORD_DATATYPE) body.push(descriptor(row));
-    if (control & RECORD_IDENTITY) body.push(field(row.identity));
-    if (row.kind === 'NodeLiteral' && layout.nodes === 'tagged') body.push(field(row.tag));
-    else if (!VALUELESS_KINDS.has(row.kind)) body.push(field(row.value));
-    if (control & RECORD_ORIGIN) body.push(Buffer.from(row.origin.slice(7), 'hex'));
+    if (!code) throw filmError('FILM_INVALID_KIND', offset, index, 'kind', 'Unknown Film record kind');
+    byte(control);
+    byte(code);
+    field(row.header ?? row.path);
+    if (control & RECORD_DATATYPE) descriptor(row);
+    if (control & RECORD_IDENTITY) field(row.identity);
+    if (row.kind === 'NodeLiteral' && layout.nodes === 'tagged') field(row.tag);
+    else if (!VALUELESS_KINDS.has(row.kind)) field(row.value);
+    if (control & RECORD_ORIGIN) {
+      if (output) output.write(row.origin.slice(7), offset, 32, 'hex');
+      offset += 32;
+    }
     if (control & RECORD_SPAN) {
       const [start, end] = row.span.split(':');
-      body.push(writeUleb(start), writeUleb(end));
+      integer(start);
+      integer(end);
     }
     for (const key of Object.keys(row).filter(name => !CORE_FIELDS.has(name)).sort()) {
       if (!EXTENSION_NAME.test(key)) {
-        throw filmError('FILM_INVALID_EXTENSION', size, index, 'extension-name', 'Invalid Film extension name');
+        throw filmError('FILM_INVALID_EXTENSION', offset, index, 'extension-name', 'Invalid Film extension name');
       }
-      body.push(field(key), field(row[key]));
+      field(key);
+      field(row[key]);
     }
-    const length = body.reduce((sum, part) => sum + part.length, 0);
-    enforceFilmLimit('max_record_bytes', length, limits.maxRecordBytes, { record: index, component: 'record' });
-    const count = writeUleb(length);
-    size += count.length + length;
-    enforceFilmLimit('max_input_bytes', size, limits.maxInputBytes, { component: 'stream' });
-    parts.push(count, Buffer.concat(body));
   }
-  return Buffer.concat(parts);
+
+  function frame() {
+    for (const value of layout.preamble) byte(value);
+    byte((profile !== undefined ? CONTEXT_PROFILE : 0) | (projection !== undefined ? CONTEXT_PROJECTION : 0));
+    if (profile !== undefined) field(profile);
+    if (projection !== undefined) field(projection);
+    enforceFilmLimit('max_input_bytes', offset, limits.maxInputBytes, { component: 'stream' });
+    for (const [index, item] of records.entries()) {
+      framed(() => writeRecord(item, index), index);
+      enforceFilmLimit('max_input_bytes', offset, limits.maxInputBytes, { component: 'stream' });
+    }
+  }
+
+  frame();
+  output = Buffer.alloc(offset);
+  slot = offset = 0;
+  frame();
+  if (offset !== output.length || slot !== lengths.length) throw new TypeError('Film input changed during encoding');
+  return output;
 }

@@ -3431,7 +3431,17 @@ fn prepare_event_candidates_into<R: RecordView>(
         let index = start_index + offset;
         let address_field = record_address_field(event);
         let address = address_field.and_then(|field| event.get(field.name()));
+        // Native records retain field order and can contain duplicates even
+        // though both physical decoders reject duplicate names.
+        let mut names = HashSet::new();
         event.visit_fields(&mut |field, _| {
+            if nodes.is_some() && !names.insert(field) {
+                diagnostics.push(
+                    Diagnostic::new("AES_INVALID_EVENT", "Duplicate event field")
+                        .at_record(index, address)
+                        .with_field(field),
+                );
+            }
             if !CORE_FIELDS.contains(&field) && !registered.contains(field) {
                 diagnostics.push(
                     Diagnostic::new(
@@ -3629,6 +3639,18 @@ fn prepare_event_candidates_into<R: RecordView>(
                             .as_ref()
                             .map(|details| details as &dyn PathDetailsView)
                     });
+                // The terminal selector is local, even without partial-stream ancestry.
+                if indexed
+                    && kind == Some("NodeHead")
+                    && details.is_some_and(|path| {
+                        path.last().map(|segment| segment.kind) != Some(Segment::Index)
+                    })
+                {
+                    diagnostics.push(
+                        Diagnostic::new("AES_INVALID_NODE_HEAD", "NodeHead requires an index")
+                            .at_record(index, address),
+                    );
+                }
                 let reference = validate_event_value(event, index, limits, diagnostics);
                 if indexed && kind == Some("NodeLiteral") {
                     if event.get("tag").is_some() {
@@ -4716,14 +4738,7 @@ fn validate_complete_stream<R: RecordView>(
         let path = candidate_address(records, candidate);
         let head = indexed_nodes && records[candidate.index].get("kind") == Some("NodeHead");
         if head && details.last().map(|segment| segment.kind) != Some(Segment::Index) {
-            diagnostics.push(
-                Diagnostic::new(
-                    "AES_INCOMPATIBLE_PARENT",
-                    "NodeHead must be indexed under a node",
-                )
-                .at_record(candidate.index, path),
-            );
-            continue;
+            continue; // Already diagnosed during local validation.
         }
         if details.len() == 1 {
             if details.first().map(|segment| segment.kind) != Some(Segment::Member) {
@@ -4770,17 +4785,13 @@ fn validate_complete_stream<R: RecordView>(
             && segment == Segment::Index
             && (parent_kind == Some("NodeLiteral")) != head
         {
-            diagnostics.push(incompatible_parent(
-                records,
-                candidate,
-                parent_path,
-                parent_kind,
-                if head {
-                    "NodeLiteral"
-                } else {
-                    "ListNode, TupleLiteral or NodeHead"
-                },
-            ));
+            diagnostics.push(
+                Diagnostic::new(
+                    "AES_INVALID_NODE_HEAD",
+                    "Only NodeHead can be indexed directly under a node",
+                )
+                .at_record(candidate.index, Some(path)),
+            );
             continue;
         }
         match segment {

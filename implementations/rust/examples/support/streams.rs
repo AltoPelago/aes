@@ -90,7 +90,12 @@ pub fn from_json(stream: &Value) -> Result<FilmStream> {
                 .ok_or("AES_INVALID_EVENT")?
                 .iter()
                 .filter(|(k, _)| !matches!(k.as_str(), "generics" | "clarifiers"))
-                .map(|(k, v)| Ok((k.clone(), v.as_str().ok_or("AES_INVALID_EVENT")?.to_owned())))
+                .map(|(k, v)| {
+                    Ok((
+                        k.clone(),
+                        v.as_str().ok_or("AES_INVALID_PAYLOAD")?.to_owned(),
+                    ))
+                })
                 .collect::<Result<_>>()?;
             if ["datatype", "generics", "clarifiers"]
                 .iter()

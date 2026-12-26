@@ -446,6 +446,7 @@ export function validateTelexRecords(records, options = {}) {
   const events = [];
   if (records.length > limits.maxEvents) {
     diagnostics.push(limitDiagnostic('max_events', records.length, limits.maxEvents));
+    return { valid: false, profile, diagnostics };
   }
   if (profile !== COMPLETE_AES_PROFILE && profile !== PARTIAL_AES_PROFILE) {
     diagnostics.push(diagnostic(
@@ -483,6 +484,9 @@ export function validateTelexRecords(records, options = {}) {
           `Field '${field}' must have a string payload`,
           { ...context, field },
         ));
+      }
+      if (version === 2 && typeof payload === 'string' && !payload.isWellFormed()) {
+        diagnostics.push(diagnostic('AES_INVALID_VALUE', 'Invalid Unicode scalar', { ...context, field }));
       }
       if (!CORE_FIELDS.has(field) && !registeredFields.has(field)) {
         diagnostics.push(diagnostic(
@@ -742,6 +746,9 @@ function validateOptionalCoreFields(event, index, diagnostics, datatypeLimits) {
         generics: event.generics,
         clarifiers: event.clarifiers,
       }, datatypeLimits);
+      // Only descend into arrays whose shape and depth passed admission.
+      validateDatatypeStringLimits(event.generics, datatypeLimits, diagnostics, context);
+      validateDatatypeStringLimits(event.clarifiers, datatypeLimits, diagnostics, context);
     } catch (error) {
       diagnostics.push(diagnostic(
         error.code ?? 'AES_INVALID_DATATYPE',
@@ -749,8 +756,6 @@ function validateOptionalCoreFields(event, index, diagnostics, datatypeLimits) {
         { ...context, field: 'datatype' },
       ));
     }
-    validateDatatypeStringLimits(event.generics, datatypeLimits, diagnostics, context);
-    validateDatatypeStringLimits(event.clarifiers, datatypeLimits, diagnostics, context);
   }
 
   if (typeof event.origin === 'string' && !/^sha256:[0-9a-f]{64}$/u.test(event.origin)) {
@@ -971,6 +976,9 @@ function validateCodepointLimit(counter, value, limit, diagnostics, context, fie
 function validateDatatypeStringLimits(items, limits, diagnostics, context) {
   if (!Array.isArray(items)) return;
   for (const item of items) {
+    if (typeof item?.value === 'string' && !item.value.isWellFormed()) {
+      diagnostics.push(diagnostic('AES_INVALID_VALUE', 'Invalid clarifier scalar', { ...context, field: 'clarifiers' }));
+    }
     if (item?.kind === 'StringLiteral' && typeof item.value === 'string') {
       validateCodepointLimit('max_string_codepoints', item.value, limits.maxStringCodepoints, diagnostics, context, 'clarifiers');
     } else if (item !== null && typeof item === 'object') {

@@ -107,3 +107,39 @@ test('body integrity validates both planes and preserves projection context', ()
   assert.throws(() => computeAesIntegrityDigest(rows, options),
     error => error.diagnostics[0].code === 'AES_INVALID_VALUE');
 });
+
+test('invalid Unicode cannot survive native import or be hidden by integrity scope', () => {
+  const rows = [{ kind: 'NodeLiteral', path: '$.n' }, { kind: 'NodeHead', path: '$.n[0]', value: '\ud800' }];
+  assert.throws(() => readAesEvents({ context: {}, events: rows }, opts), { code: 'AES_INVALID_VALUE' });
+  const options = { ...context, ...opts, scope: 'aes.scope.body.v1', ordering: 'aes.order.exact.v1',
+    provenance: 'aes.provenance.excluded.v1' };
+  assert.throws(() => computeAesIntegrityDigest([{ header: '$.x', kind: 'StringLiteral', value: '\ud800' }], options));
+  rows[1].value = '😀';
+  assert.deepEqual(readAesEvents({ context: {}, events: rows }, opts).records, rows);
+});
+
+test('rejected descriptors and excess rows are not traversed again', () => {
+  let child = { datatype: 't', generics: [], clarifiers: [{ kind: 'StringLiteral', value: 'ab' }] };
+  for (let i = 0; i < 6; i++) child = { datatype: 't', generics: [child, child], clarifiers: [] };
+  const events = [{ ...prose, value: 'a', datatype: 't', generics: [child], clarifiers: [] }];
+  const limits = { maxGenericDepth: 0, maxStringCodepoints: 1 };
+  for (const run of [
+    () => readAesEvents({ context, events }, { ...opts, limits }),
+    () => encodeFilm(events, { ...opts, aesLimits: limits }),
+  ]) assert.throws(run, error => error.code === 'AES_DATATYPE_DEPTH' && error.diagnostics.length === 1);
+  const excess = [prose, { get path() { throw new Error('unexpected visit'); } }];
+  assert.throws(() => readAesEvents({ context, events: excess }, { ...opts, limits: { maxEvents: 1 } }),
+    { code: 'AES_LIMIT_EXCEEDED' });
+});
+
+test('Film sizes fields, record bodies, plan and total before copying', () => {
+  const rows = [{ ...prose, path: '$.x', value: 'a' }];
+  const exact = { maxFieldBytes: 3, maxRecordBytes: 8, maxBufferedBytes: 8, maxInputBytes: 15 };
+  assert.equal(encodeFilm(rows, { ...opts, filmLimits: exact }).length, 15);
+  for (const [name, cap] of Object.entries(exact)) {
+    assert.throws(() => encodeFilm(rows, { ...opts, filmLimits: { [name]: cap - 1 } }),
+      { code: 'FILM_LIMIT_EXCEEDED' });
+  }
+  assert.throws(() => encodeFilm([...rows, { ...rows[0], path: '$.y' }],
+    { ...opts, filmLimits: { maxBufferedBytes: 15 } }), { code: 'FILM_LIMIT_EXCEEDED' });
+});

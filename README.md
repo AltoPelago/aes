@@ -88,15 +88,15 @@ canonical sources.
   codec exports `DEFAULT_TELEX_LIMITS` and accepts normalized limits through
   its public parse, encode, canonicalize, and validation options; resolving an
   AEON limits file remains the trusted caller's responsibility.
-- [`src/film.js`](src/film.js) is an independent JavaScript Film v1 decoder.
+- [`src/film.js`](src/film.js) provides independent JavaScript Film readers and a writer.
   It reads canonical `Uint8Array` input without invoking Rust or reconstructing
   Telex, returns owned JavaScript records, separates provisional physical
   decoding from complete AES validation, and applies consumer-selected Film
   and shared structural limits. `IncrementalFilmDecoder` distinguishes
   need-more-input, provisional records, declared final input, and the single
-  completed-stream result while bounding retained input bytes. It deliberately
-  provides no Film writer while durable output remains behind the
-  reader-before-writer gate.
+  completed-stream result while bounding retained input bytes. `encodeFilm`
+  defaults to Film 1. Select `version: 2` explicitly for the development
+  vocabulary. Durable deployment remains behind the reader-before-writer gate.
 - [`src/provenance.js`](src/provenance.js) audits record-local origin digests
   and UTF-8 byte spans against exact caller-retained bytes. It reports artifact
   availability separately from evidence validity and gates

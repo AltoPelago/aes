@@ -110,3 +110,49 @@ fn validate_without_repair_before_writing() {
     assert!(reader.push(b"telex").is_err());
     assert!(reader.finish().is_err());
 }
+
+#[test]
+fn partial_heads_still_require_an_index_and_unique_fields() {
+    let limits = TelexLimits::default();
+    let nodes = Nodes::Indexed;
+    let mut stream = v2::read_telex(
+        "telex.aes=2\nprofile=aes.partial.v1\n\npath=$.x[0]\nkind=NodeHead\nvalue=a\n",
+        nodes,
+        &limits,
+    )
+    .unwrap();
+    let fields = stream.records[0].fields().to_vec();
+    for path in ["$.x", "$.x.@.a"] {
+        let mut row = fields.clone();
+        row[0].1 = path.into();
+        stream.records[0] = aes::TelexRecord::new(row);
+        assert_eq!(
+            v2::validate(&stream, nodes, &limits).unwrap_err().code(),
+            "AES_INVALID_NODE_HEAD"
+        );
+    }
+    for field in &fields {
+        let mut row = fields.clone();
+        row.push(field.clone());
+        stream.records[0] = aes::TelexRecord::new(row);
+        assert!(v2::Events::import(stream.clone(), nodes, &limits).is_err());
+    }
+}
+
+#[test]
+fn buffered_film_limit_is_cumulative_and_terminal() {
+    let physical = film::FilmLimits {
+        max_buffered_bytes: 8,
+        ..Default::default()
+    };
+    let mut reader = Reader::new(
+        Carrier::Film,
+        Nodes::Indexed,
+        physical,
+        TelexLimits::default(),
+    );
+    reader.push(&[0; 4]).unwrap();
+    reader.push(&[0; 4]).unwrap();
+    assert_eq!(reader.push(&[0]).unwrap_err().code(), "FILM_LIMIT_EXCEEDED");
+    assert!(reader.finish().is_err());
+}
