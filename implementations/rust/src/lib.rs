@@ -17,6 +17,7 @@ pub mod film_candidate_b;
 pub mod film_candidate_c;
 pub mod header_cutover;
 mod telex_incremental;
+pub mod v2;
 
 const VERSION_LINE: &str = "telex.aes=1";
 const CORE_FIELDS: [&str; 11] = [
@@ -1008,6 +1009,15 @@ pub fn encode_aes_integrity_with_limits(
     options: &AesIntegrityOptions,
     limits: &TelexLimits,
 ) -> Result<AesIntegrityEncoding, AesIntegrityError> {
+    encode_selected_integrity(records, options, limits, None)
+}
+
+fn encode_selected_integrity(
+    records: &[TelexRecord],
+    options: &AesIntegrityOptions,
+    limits: &TelexLimits,
+    nodes: Option<v2::Nodes>,
+) -> Result<AesIntegrityEncoding, AesIntegrityError> {
     require_integrity_identifier(&options.ordering, "ordering")?;
     require_integrity_identifier(&options.scope, "scope")?;
     require_integrity_identifier(&options.provenance, "provenance")?;
@@ -1059,12 +1069,14 @@ pub fn encode_aes_integrity_with_limits(
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let validation = validate_telex_records_with_projection_and_limits(
+    let validation = validate_selected(
         records,
         &options.profile,
         options.projection.as_deref(),
         &registered,
         limits,
+        header_cutover::HeaderMapping::Revised,
+        nodes,
     );
     if !validation.valid {
         return Err(integrity_error(
@@ -2633,6 +2645,15 @@ pub fn parse_telex_with_limits(
     input: &str,
     limits: &TelexLimits,
 ) -> Result<ParsedTelex, TelexSyntaxError> {
+    parse_version(input, limits, TELEX_VERSION, VERSION_LINE)
+}
+
+fn parse_version(
+    input: &str,
+    limits: &TelexLimits,
+    version: &str,
+    preamble: &str,
+) -> Result<ParsedTelex, TelexSyntaxError> {
     enforce_physical_limits(input, limits)?;
     if input.starts_with('\u{feff}') {
         return Err(TelexSyntaxError::new(
@@ -2666,17 +2687,17 @@ pub fn parse_telex_with_limits(
         lines.pop();
     }
 
-    if lines.first().copied() != Some(VERSION_LINE) {
+    if lines.first().copied() != Some(preamble) {
         return Err(TelexSyntaxError::new(
             "TELEX_INVALID_PREAMBLE",
-            format!("Expected {VERSION_LINE}"),
+            format!("Expected {preamble}"),
             Some(1),
         ));
     }
 
     if lines.len() == 1 {
         return Ok(ParsedTelex {
-            version: TELEX_VERSION.to_owned(),
+            version: version.to_owned(),
             profile: COMPLETE_AES_PROFILE.to_owned(),
             profile_explicit: false,
             projection: None,
@@ -2749,7 +2770,7 @@ pub fn parse_telex_with_limits(
 
     if event_start == lines.len() {
         return Ok(ParsedTelex {
-            version: TELEX_VERSION.to_owned(),
+            version: version.to_owned(),
             profile,
             profile_explicit,
             projection,
@@ -2869,7 +2890,7 @@ pub fn parse_telex_with_limits(
         canonical = false;
     }
     Ok(ParsedTelex {
-        version: TELEX_VERSION.to_owned(),
+        version: version.to_owned(),
         profile,
         profile_explicit,
         projection,
@@ -2937,7 +2958,7 @@ fn encode_record_views_with_projection_and_limits<R: RecordView>(
     projection: Option<&str>,
     limits: &TelexLimits,
 ) -> Result<String, TelexEncodeError> {
-    encode_record_views_impl(records, profile, projection, limits, true)
+    encode_record_views_impl(records, profile, projection, limits, true, VERSION_LINE)
 }
 
 fn encode_record_views_for_staging<R: RecordView>(
@@ -2946,7 +2967,7 @@ fn encode_record_views_for_staging<R: RecordView>(
     projection: Option<&str>,
     limits: &TelexLimits,
 ) -> Result<String, TelexEncodeError> {
-    encode_record_views_impl(records, profile, projection, limits, false)
+    encode_record_views_impl(records, profile, projection, limits, false, VERSION_LINE)
 }
 
 fn encode_record_views_impl<R: RecordView>(
@@ -2955,6 +2976,7 @@ fn encode_record_views_impl<R: RecordView>(
     projection: Option<&str>,
     limits: &TelexLimits,
     validate_aes: bool,
+    preamble: &str,
 ) -> Result<String, TelexEncodeError> {
     enforce_encode_limit("max_events", records.len(), limits.max_events)?;
     if profile == Some("") {
@@ -2987,8 +3009,8 @@ fn encode_record_views_impl<R: RecordView>(
 
     let mut encoded =
         String::with_capacity(records.len().saturating_mul(60).min(limits.max_input_bytes));
-    encoded.push_str(VERSION_LINE);
-    enforce_encode_limit("max_line_bytes", VERSION_LINE.len(), limits.max_line_bytes)?;
+    encoded.push_str(preamble);
+    enforce_encode_limit("max_line_bytes", preamble.len(), limits.max_line_bytes)?;
     let mut decoded_payload_bytes = 0_usize;
     if let Some(profile) = profile {
         add_encoded_payload_bytes(profile, limits, &mut decoded_payload_bytes)?;
@@ -3008,6 +3030,9 @@ fn encode_record_views_impl<R: RecordView>(
 
     encoded.push_str("\n\n");
     for (record_index, record) in records.iter().enumerate() {
+        if preamble == VERSION_LINE && record.get("kind") == Some("ProseLiteral") {
+            return Err(TelexEncodeError::new("Telex 1 cannot encode prose"));
+        }
         if record.field_count() == 0 {
             return Err(TelexEncodeError::new(format!(
                 "Telex record {} must not be empty",
@@ -3236,6 +3261,26 @@ fn validate_record_views_for_header_mapping<R: RecordView>(
     limits: &TelexLimits,
     mapping: header_cutover::HeaderMapping,
 ) -> ValidationResult {
+    validate_selected(
+        records,
+        profile,
+        projection,
+        registered_fields,
+        limits,
+        mapping,
+        None,
+    )
+}
+
+fn validate_selected<R: RecordView>(
+    records: &[R],
+    profile: &str,
+    projection: Option<&str>,
+    registered_fields: &[&str],
+    limits: &TelexLimits,
+    mapping: header_cutover::HeaderMapping,
+    nodes: Option<v2::Nodes>,
+) -> ValidationResult {
     let mut diagnostics = Vec::new();
 
     if records.len() > limits.max_events {
@@ -3270,6 +3315,7 @@ fn validate_record_views_for_header_mapping<R: RecordView>(
         limits,
         &mut diagnostics,
         mapping,
+        nodes,
     );
     finalize_event_candidates(
         records,
@@ -3278,6 +3324,7 @@ fn validate_record_views_for_header_mapping<R: RecordView>(
         projection,
         limits,
         &mut diagnostics,
+        nodes == Some(v2::Nodes::Indexed),
     );
 
     ValidationResult {
@@ -3336,6 +3383,7 @@ pub(crate) fn validate_record_views_with_projection_and_limits_path_arena<R: Rec
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prepare_event_candidates<R: RecordView>(
     records: &[R],
     profile: &str,
@@ -3344,6 +3392,7 @@ fn prepare_event_candidates<R: RecordView>(
     limits: &TelexLimits,
     diagnostics: &mut Vec<Diagnostic>,
     mapping: header_cutover::HeaderMapping,
+    nodes: Option<v2::Nodes>,
 ) -> Vec<EventCandidate> {
     let registered: HashSet<&str> = registered_fields.iter().copied().collect();
     let mut events = Vec::with_capacity(records.len());
@@ -3359,6 +3408,7 @@ fn prepare_event_candidates<R: RecordView>(
         diagnostics,
         &mut events,
         mapping,
+        nodes,
     );
     events
 }
@@ -3375,12 +3425,23 @@ fn prepare_event_candidates_into<R: RecordView>(
     diagnostics: &mut Vec<Diagnostic>,
     events: &mut Vec<EventCandidate>,
     mapping: header_cutover::HeaderMapping,
+    nodes: Option<v2::Nodes>,
 ) {
     for (offset, event) in records[start_index..].iter().enumerate() {
         let index = start_index + offset;
         let address_field = record_address_field(event);
         let address = address_field.and_then(|field| event.get(field.name()));
+        // Native records retain field order and can contain duplicates even
+        // though both physical decoders reject duplicate names.
+        let mut names = HashSet::new();
         event.visit_fields(&mut |field, _| {
+            if nodes.is_some() && !names.insert(field) {
+                diagnostics.push(
+                    Diagnostic::new("AES_INVALID_EVENT", "Duplicate event field")
+                        .at_record(index, address)
+                        .with_field(field),
+                );
+            }
             if !CORE_FIELDS.contains(&field) && !registered.contains(field) {
                 diagnostics.push(
                     Diagnostic::new(
@@ -3551,8 +3612,13 @@ fn prepare_event_candidates_into<R: RecordView>(
         }
 
         let kind = event.get("kind");
-        let known_kind = kind.is_some_and(|kind| VALUE_KINDS.contains(&kind));
-        if let Some(kind) = kind.filter(|kind| !VALUE_KINDS.contains(kind)) {
+        let indexed = nodes == Some(v2::Nodes::Indexed);
+        let known_kind = kind.is_some_and(|kind| {
+            VALUE_KINDS.contains(&kind)
+                || (nodes.is_some() && kind == "ProseLiteral")
+                || (indexed && kind == "NodeHead")
+        });
+        if let Some(kind) = kind.filter(|_| !known_kind) {
             diagnostics.push(
                 Diagnostic::new(
                     "AES_UNKNOWN_KIND",
@@ -3573,8 +3639,32 @@ fn prepare_event_candidates_into<R: RecordView>(
                             .as_ref()
                             .map(|details| details as &dyn PathDetailsView)
                     });
+                // The terminal selector is local, even without partial-stream ancestry.
+                if indexed
+                    && kind == Some("NodeHead")
+                    && details.is_some_and(|path| {
+                        path.last().map(|segment| segment.kind) != Some(Segment::Index)
+                    })
+                {
+                    diagnostics.push(
+                        Diagnostic::new("AES_INVALID_NODE_HEAD", "NodeHead requires an index")
+                            .at_record(index, address),
+                    );
+                }
                 let reference = validate_event_value(event, index, limits, diagnostics);
-                validate_node_tag(event, index, details, limits, diagnostics);
+                if indexed && kind == Some("NodeLiteral") {
+                    if event.get("tag").is_some() {
+                        diagnostics.push(
+                            Diagnostic::new(
+                                "AES_UNEXPECTED_TAG",
+                                "Indexed nodes carry a separate head",
+                            )
+                            .at_record(index, address),
+                        );
+                    }
+                } else {
+                    validate_node_tag(event, index, details, limits, diagnostics);
+                }
                 reference
             })
             .flatten();
@@ -3606,6 +3696,7 @@ fn finalize_event_candidates<R: RecordView>(
     projection: Option<&str>,
     limits: &TelexLimits,
     diagnostics: &mut Vec<Diagnostic>,
+    indexed_nodes: bool,
 ) {
     let body_events = events
         .iter()
@@ -3626,7 +3717,13 @@ fn finalize_event_candidates<R: RecordView>(
         diagnostics,
     );
     if profile == COMPLETE_AES_PROFILE {
-        validate_complete_stream(records, &body_events, &body_index, diagnostics);
+        validate_complete_stream(
+            records,
+            &body_events,
+            &body_index,
+            diagnostics,
+            indexed_nodes,
+        );
         validate_reference_targets(
             records,
             &body_events,
@@ -3636,7 +3733,13 @@ fn finalize_event_candidates<R: RecordView>(
         );
     }
     if projection == Some(AEON_DOCUMENT_PROJECTION) {
-        validate_complete_stream(records, &header_events, &header_index, diagnostics);
+        validate_complete_stream(
+            records,
+            &header_events,
+            &header_index,
+            diagnostics,
+            indexed_nodes,
+        );
         if diagnostics.is_empty() {
             validate_header_order(records, &header_events, diagnostics);
         }
@@ -3793,7 +3896,9 @@ fn validate_event_value<'a, R: RecordView>(
         return None;
     };
 
-    if kind == "StringLiteral" && value.chars().count() > limits.max_string_codepoints {
+    if matches!(kind, "StringLiteral" | "ProseLiteral")
+        && value.chars().count() > limits.max_string_codepoints
+    {
         diagnostics.push(
             limit_diagnostic(
                 "max_string_codepoints",
@@ -3805,7 +3910,19 @@ fn validate_event_value<'a, R: RecordView>(
         );
     }
 
+    if kind == "NodeHead" && value.chars().count() > limits.max_key_segment_codepoints {
+        diagnostics.push(
+            limit_diagnostic(
+                "max_key_segment_codepoints",
+                value.chars().count(),
+                limits.max_key_segment_codepoints,
+            )
+            .at_record(index, path)
+            .with_field("value"),
+        );
+    }
     let exact_valid = match kind {
+        "ProseLiteral" => v2::valid_prose(value),
         "InfinityLiteral" => ["Infinity", "-Infinity"].contains(&value),
         "NaNLiteral" => ["NaN", "-NaN"].contains(&value),
         "BooleanLiteral" => ["true", "false"].contains(&value),
@@ -4599,6 +4716,7 @@ fn validate_complete_stream<R: RecordView>(
     events: &[&EventCandidate],
     index: &EventPathIndex<'_, '_>,
     diagnostics: &mut Vec<Diagnostic>,
+    indexed_nodes: bool,
 ) {
     for &(candidate, first) in &index.duplicates {
         let path = candidate_address(records, candidate)
@@ -4618,6 +4736,10 @@ fn validate_complete_stream<R: RecordView>(
             continue;
         };
         let path = candidate_address(records, candidate);
+        let head = indexed_nodes && records[candidate.index].get("kind") == Some("NodeHead");
+        if head && details.last().map(|segment| segment.kind) != Some(Segment::Index) {
+            continue; // Already diagnosed during local validation.
+        }
         if details.len() == 1 {
             if details.first().map(|segment| segment.kind) != Some(Segment::Member) {
                 diagnostics.push(
@@ -4659,13 +4781,31 @@ fn validate_complete_stream<R: RecordView>(
             continue;
         };
         let parent_kind = records[parent.index].get("kind");
+        if indexed_nodes
+            && segment == Segment::Index
+            && (parent_kind == Some("NodeLiteral")) != head
+        {
+            diagnostics.push(
+                Diagnostic::new(
+                    "AES_INVALID_NODE_HEAD",
+                    "Only NodeHead can be indexed directly under a node",
+                )
+                .at_record(candidate.index, Some(path)),
+            );
+            continue;
+        }
         match segment {
             Segment::Member if parent_kind != Some("ObjectNode") => diagnostics.push(
                 incompatible_parent(records, candidate, parent_path, parent_kind, "ObjectNode"),
             ),
             Segment::Index
-                if ![Some("ListNode"), Some("TupleLiteral"), Some("NodeLiteral")]
-                    .contains(&parent_kind) =>
+                if ![
+                    Some("ListNode"),
+                    Some("TupleLiteral"),
+                    Some("NodeLiteral"),
+                    Some("NodeHead"),
+                ]
+                .contains(&parent_kind) =>
             {
                 diagnostics.push(incompatible_parent(
                     records,

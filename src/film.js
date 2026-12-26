@@ -1,11 +1,15 @@
+import { Buffer } from 'node:buffer';
 import {
   COMPLETE_AES_PROFILE,
   validateTelexRecords,
+  requireValidEvents,
 } from './telex.js';
 import { normalizeTelexLimits } from './limits.js';
 
 export const FILM_VERSION = '1';
 export const FILM_V1_PREAMBLE = Object.freeze([0x4f, 0x5f, 0x5f, 0xff, 0x01]);
+
+export const FILM_V2_PREAMBLE = Object.freeze([0x4f, 0x5f, 0x5f, 0xff, 0x02]);
 
 export const DEFAULT_FILM_LIMITS = Object.freeze({
   maxInputBytes: 67_108_864,
@@ -50,6 +54,21 @@ const KIND_NAMES = Object.freeze([
   'NodeLiteral',
 ]);
 
+function filmLayout({ version = 1, nodes = 'tagged' }) {
+  if (version !== 1 && version !== 2) {
+    throw filmError('FILM_INVALID_PREAMBLE', 0, null, 'preamble', 'Unsupported Film version');
+  }
+  if (nodes !== 'indexed' && nodes !== 'tagged') throw new TypeError('Unknown AES node model');
+  const kinds = [...KIND_NAMES];
+  if (nodes === 'indexed') {
+    kinds[0x14 - 1] = 'NodeLiteral';
+    kinds[0x15 - 1] = 'NodeHead';
+    kinds[0x19 - 1] = undefined;
+  }
+  if (version === 2) kinds[0x1a - 1] = 'ProseLiteral';
+  return { version, nodes, kinds, preamble: version === 2 ? FILM_V2_PREAMBLE : FILM_V1_PREAMBLE };
+}
+
 const VALUELESS_KINDS = new Set([
   'ObjectNode',
   'ListNode',
@@ -91,25 +110,26 @@ export function normalizeFilmLimits(options = {}) {
  */
 export function decodeFilmSyntax(input, options = {}) {
   assertByteInput(input);
+  const layout = filmLayout(options);
   const filmLimits = normalizeFilmLimits(options);
   const aesLimits = normalizeAesLimits(options);
   enforceFilmLimit('max_input_bytes', input.byteLength, filmLimits.maxInputBytes, {
     component: 'stream',
   });
 
-  if (input.byteLength < FILM_V1_PREAMBLE.length) {
+  if (input.byteLength < layout.preamble.length) {
     throw filmError('FILM_TRUNCATED', input.byteLength, null, 'preamble',
-      'Film input ended inside the v1 preamble');
+      'Film input ended inside the preamble');
   }
-  for (let index = 0; index < FILM_V1_PREAMBLE.length; index += 1) {
-    if (input[index] !== FILM_V1_PREAMBLE[index]) {
+  for (let index = 0; index < layout.preamble.length; index += 1) {
+    if (input[index] !== layout.preamble[index]) {
       throw filmError('FILM_INVALID_PREAMBLE', 0, null, 'preamble',
-        'Expected O__ FF 01');
+        `Expected Film version ${layout.version}`);
     }
   }
 
   const reader = new Reader(input, 0, null);
-  reader.position = FILM_V1_PREAMBLE.length;
+  reader.position = layout.preamble.length;
   const context = reader.readByte('stream-context');
   if ((context & ~0x03) !== 0) {
     throw filmError('FILM_INVALID_CONTEXT', reader.absolutePosition() - 1, null,
@@ -148,7 +168,7 @@ export function decodeFilmSyntax(input, options = {}) {
     }
     const payloadOffset = reader.absolutePosition();
     const payload = reader.readExact(payloadLength, 'record');
-    records.push(decodeRecord(payload, payloadOffset, recordIndex, filmLimits, aesLimits));
+    records.push(decodeRecord(payload, payloadOffset, recordIndex, filmLimits, aesLimits, layout));
   }
 
   return {
@@ -173,6 +193,7 @@ export function decodeFilm(input, options = {}) {
  */
 export class IncrementalFilmDecoder {
   constructor(options = {}) {
+    this.layout = filmLayout(options);
     this.filmLimits = normalizeFilmLimits(options);
     this.aesLimits = normalizeAesLimits(options);
     this.registeredFields = [...(options.registeredFields ?? [])];
@@ -248,7 +269,7 @@ export class IncrementalFilmDecoder {
       const newRecords = [];
 
       if (this.context === null) {
-        const context = readIncrementalContext(this.buffer, this.filmLimits, final);
+        const context = readIncrementalContext(this.buffer, this.filmLimits, final, this.layout);
         if (context === null) {
           this.retainIncompleteBuffer();
           return this.result('need-more-input', newRecords);
@@ -302,6 +323,7 @@ export class IncrementalFilmDecoder {
           this.records.length,
           this.filmLimits,
           this.aesLimits,
+          this.layout,
         );
         this.consume(this.pendingRecordLength);
         this.pendingRecordLength = null;
@@ -335,6 +357,8 @@ export class IncrementalFilmDecoder {
         }
         const stream = this.currentStream();
         validateDecodedStream(stream, this.totalInputBytes, {
+          version: this.layout.version,
+          nodes: this.layout.nodes,
           registeredFields: this.registeredFields,
           aesLimits: this.aesLimits,
         });
@@ -410,6 +434,8 @@ function validateDecodedStream(stream, inputBytes, options) {
   const validation = validateTelexRecords(stream.records, {
     profile: stream.profile,
     projection: stream.projection,
+    version: options.version,
+    nodes: options.nodes,
     registeredFields: options.registeredFields ?? [],
     limits: normalizeAesLimits(options),
   });
@@ -429,22 +455,22 @@ function validateDecodedStream(stream, inputBytes, options) {
   }
 }
 
-function readIncrementalContext(input, filmLimits, final) {
-  const comparable = Math.min(input.byteLength, FILM_V1_PREAMBLE.length);
+function readIncrementalContext(input, filmLimits, final, layout) {
+  const comparable = Math.min(input.byteLength, layout.preamble.length);
   for (let index = 0; index < comparable; index += 1) {
-    if (input[index] !== FILM_V1_PREAMBLE[index]) {
+    if (input[index] !== layout.preamble[index]) {
       throw filmError('FILM_INVALID_PREAMBLE', 0, null, 'preamble',
-        'Expected O__ FF 01');
+        `Expected Film version ${layout.version}`);
     }
   }
-  if (input.byteLength < FILM_V1_PREAMBLE.length) {
+  if (input.byteLength < layout.preamble.length) {
     if (!final) return null;
     throw filmError('FILM_TRUNCATED', input.byteLength, null, 'preamble',
-      'Film input ended inside the v1 preamble');
+      'Film input ended inside the preamble');
   }
 
   const reader = new Reader(input, 0, null);
-  reader.position = FILM_V1_PREAMBLE.length;
+  reader.position = layout.preamble.length;
   try {
     const context = reader.readByte('stream-context');
     if ((context & ~0x03) !== 0) {
@@ -529,7 +555,7 @@ export function filmV1IsDraft() {
   return true;
 }
 
-function decodeRecord(payload, payloadOffset, recordIndex, filmLimits, aesLimits) {
+function decodeRecord(payload, payloadOffset, recordIndex, filmLimits, aesLimits, layout) {
   const reader = new Reader(payload, payloadOffset, recordIndex);
   const control = reader.readByte('record-control');
   if ((control & ~0x1f) !== 0) {
@@ -543,10 +569,10 @@ function decodeRecord(payload, payloadOffset, recordIndex, filmLimits, aesLimits
 
   const kindOffset = reader.absolutePosition();
   const kindCode = reader.readByte('kind');
-  const kind = KIND_NAMES[kindCode - 1];
+  const kind = layout.kinds[kindCode - 1];
   if (kind === undefined) {
     throw filmError('FILM_INVALID_KIND', kindOffset, recordIndex, 'kind',
-      'Unassigned Film v1 kind code');
+      'Unassigned Film kind code');
   }
 
   const address = reader.readString(filmLimits, 'address');
@@ -564,7 +590,7 @@ function decodeRecord(payload, payloadOffset, recordIndex, filmLimits, aesLimits
   if ((control & RECORD_IDENTITY) !== 0) {
     record.identity = reader.readString(filmLimits, 'identity');
   }
-  if (kind === 'NodeLiteral') {
+  if (kind === 'NodeLiteral' && layout.nodes === 'tagged') {
     record.tag = reader.readString(filmLimits, 'tag');
   } else if (!VALUELESS_KINDS.has(kind)) {
     record.value = reader.readString(filmLimits, 'value');
@@ -917,5 +943,149 @@ function ulebWidth(value) {
 function lowerHex(bytes) {
   let output = '';
   for (const byte of bytes) output += byte.toString(16).padStart(2, '0');
+  return output;
+}
+
+const CORE_FIELDS = new Set([
+  'path', 'header', 'kind', 'tag', 'datatype', 'generics', 'clarifiers', 'identity', 'origin', 'span', 'value',
+]);
+
+/** Validate both planes before encoding any records. Context omissions are significant. */
+export function encodeFilm(records, options = {}) {
+  const layout = filmLayout(options);
+  const limits = normalizeFilmLimits(options);
+  const { profile, projection } = options;
+  const aesLimits = normalizeAesLimits(options);
+  if (layout.version === 1 && records.length <= aesLimits.maxEvents
+      && records.some(row => (row instanceof Map ? row.get('kind') : row?.kind) === 'ProseLiteral')) {
+    throw Object.assign(new Error('Film 1 cannot carry prose'), { code: 'unsupported-kind' });
+  }
+  requireValidEvents(validateTelexRecords(records, { ...options, limits: aesLimits }));
+  if (profile === null || projection === null) throw new TypeError('Omit absent context fields');
+
+  // Size the complete frame before allocating or copying any payload bytes.
+  // The only buffered lengths are one number per record and descriptor.
+  const lengths = [];
+  let output;
+  let slot = 0;
+  let offset = 0;
+
+  function byte(value) {
+    if (output) output[offset] = value;
+    offset++;
+  }
+
+  function integer(input) {
+    let value = BigInt(input);
+    if (value < 0n || value > 0xffffffffffffffffn) {
+      throw filmError('FILM_INTEGER_OVERFLOW', offset, null, 'integer', 'Expected an unsigned 64-bit integer');
+    }
+    while (value >= 0x80n) {
+      byte(Number(value & 0x7fn) | 0x80);
+      value >>= 7n;
+    }
+    byte(Number(value));
+  }
+
+  function field(value) {
+    if (!value.isWellFormed()) {
+      throw filmError('FILM_INVALID_UTF8', offset, null, 'field', 'Invalid Unicode scalar');
+    }
+    const size = Buffer.byteLength(value);
+    enforceFilmLimit('max_field_bytes', size, limits.maxFieldBytes, { component: 'field' });
+    integer(size);
+    if (output) output.write(value, offset, size, 'utf8');
+    offset += size;
+  }
+
+  function framed(write, record) {
+    const index = slot++;
+    if (output) integer(lengths[index]);
+    else enforceFilmLimit('max_buffered_bytes', slot * 8, limits.maxBufferedBytes, { component: 'sizing-plan' });
+    const start = offset;
+    write();
+    const size = offset - start;
+    if (record === undefined) {
+      enforceFilmLimit('max_field_bytes', size, limits.maxFieldBytes, { component: 'descriptor' });
+    } else {
+      enforceFilmLimit('max_record_bytes', size, limits.maxRecordBytes, { record, component: 'record' });
+      enforceFilmLimit('max_buffered_bytes', size, limits.maxBufferedBytes, { record, component: 'record' });
+    }
+    if (!output) {
+      lengths[index] = size;
+      // During sizing the prefix can be counted after the body.
+      integer(size);
+    } else if (size !== lengths[index]) {
+      throw new TypeError('Film record changed during encoding');
+    }
+  }
+
+  function descriptor({ datatype, generics, clarifiers }) {
+    framed(() => {
+      field(datatype);
+      integer(generics.length);
+      for (const generic of generics) {
+        byte(0);
+        descriptor(generic);
+      }
+      integer(clarifiers.length);
+      for (const { kind, value } of clarifiers) {
+        byte(kind === 'StringLiteral' ? 1 : 2);
+        field(value);
+      }
+    });
+  }
+
+  function writeRecord(item, index) {
+    const row = item instanceof Map ? Object.fromEntries(item) : item;
+    const control = (Object.hasOwn(row, 'header') ? RECORD_HEADER : 0)
+      | (Object.hasOwn(row, 'datatype') ? RECORD_DATATYPE : 0)
+      | (Object.hasOwn(row, 'identity') ? RECORD_IDENTITY : 0)
+      | (Object.hasOwn(row, 'origin') ? RECORD_ORIGIN : 0)
+      | (Object.hasOwn(row, 'span') ? RECORD_SPAN : 0);
+    const code = layout.kinds.indexOf(row.kind) + 1;
+    if (!code) throw filmError('FILM_INVALID_KIND', offset, index, 'kind', 'Unknown Film record kind');
+    byte(control);
+    byte(code);
+    field(row.header ?? row.path);
+    if (control & RECORD_DATATYPE) descriptor(row);
+    if (control & RECORD_IDENTITY) field(row.identity);
+    if (row.kind === 'NodeLiteral' && layout.nodes === 'tagged') field(row.tag);
+    else if (!VALUELESS_KINDS.has(row.kind)) field(row.value);
+    if (control & RECORD_ORIGIN) {
+      if (output) output.write(row.origin.slice(7), offset, 32, 'hex');
+      offset += 32;
+    }
+    if (control & RECORD_SPAN) {
+      const [start, end] = row.span.split(':');
+      integer(start);
+      integer(end);
+    }
+    for (const key of Object.keys(row).filter(name => !CORE_FIELDS.has(name)).sort()) {
+      if (!EXTENSION_NAME.test(key)) {
+        throw filmError('FILM_INVALID_EXTENSION', offset, index, 'extension-name', 'Invalid Film extension name');
+      }
+      field(key);
+      field(row[key]);
+    }
+  }
+
+  function frame() {
+    for (const value of layout.preamble) byte(value);
+    byte((profile !== undefined ? CONTEXT_PROFILE : 0) | (projection !== undefined ? CONTEXT_PROJECTION : 0));
+    if (profile !== undefined) field(profile);
+    if (projection !== undefined) field(projection);
+    enforceFilmLimit('max_input_bytes', offset, limits.maxInputBytes, { component: 'stream' });
+    for (const [index, item] of records.entries()) {
+      framed(() => writeRecord(item, index), index);
+      enforceFilmLimit('max_input_bytes', offset, limits.maxInputBytes, { component: 'stream' });
+    }
+  }
+
+  frame();
+  output = Buffer.alloc(offset);
+  slot = offset = 0;
+  frame();
+  if (offset !== output.length || slot !== lengths.length) throw new TypeError('Film input changed during encoding');
   return output;
 }

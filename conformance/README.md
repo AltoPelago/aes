@@ -193,3 +193,32 @@ The Telex vectors test portable record and event-profile behavior. They do not
 assert byte-for-byte reconstruction of an originating AEON document; exact
 source fidelity requires the separately retained artifact identified by
 provenance.
+
+## Opt-in header and prose development lanes
+
+The `development` section of `cts-claims.json` selects `cts.protocol.v2`,
+the C3 targets and the versions in this checkout. The top-level v1 claims
+continue to belong to the historical checkout at `source_revision`.
+Use CTS `5f76945c5929a312e8d2ee7d4a071c674c9d9132` with
+`AEONITE_CTS_ROOT` pointing to its `cts` directory and set
+`AEONITE_SPECS_ROOT` to specs `6ff3df3916ccb33beb8ad2a57982e69283674c77`.
+
+```sh
+cargo build --locked --manifest-path implementations/rust/Cargo.toml --example header_prose_cts
+npm run validate:cts-claims
+python3 -B "$AEONITE_CTS_ROOT/../runners/run_downstream.py" --lane telex --specs-root "$AEONITE_SPECS_ROOT" --sut node scripts/header-prose-cts.mjs
+```
+
+Use `events`, `telex` or `film` and the commands in the claim file for the
+JavaScript reference and Rust provider. Each passed 59, 50 and 53 cases
+respectively. Both offer document and body projections, read and write,
+and chunked carrier input. The Rust `v2::Reader` buffers a bounded frame
+through `finish`. A frame must pass both physical and logical validation.
+The 16 structural AES integrity checks run separately from GP source coverage.
+
+Choose `aes_telex::v2` in Rust and pass `Nodes::Indexed` or `Nodes::Tagged`
+explicitly. In JavaScript pass `{ version: 2, nodes: 'indexed' }` or
+`{ version: 2, nodes: 'tagged' }` to the carrier API. Select the node model
+with the application binding. Never infer it from the first record. Use
+`TelexReader` or `IncrementalFilmDecoder` for split input. The existing
+version 1 APIs reject prose.
