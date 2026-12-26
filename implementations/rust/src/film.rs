@@ -28,6 +28,37 @@ const RECORD_SPAN: u8 = 0x10;
 pub(crate) enum FilmLayout {
     Legacy,
     Tagged,
+    Version2(crate::v2::Nodes),
+}
+
+impl FilmLayout {
+    fn preamble(self) -> [u8; 5] {
+        match self {
+            Self::Version2(_) => [0x4f, 0x5f, 0x5f, 0xff, 2],
+            _ => FILM_V1_PREAMBLE,
+        }
+    }
+    fn indexed(self) -> bool {
+        matches!(
+            self,
+            Self::Legacy | Self::Version2(crate::v2::Nodes::Indexed)
+        )
+    }
+    fn code(self, kind: &str) -> Option<u8> {
+        match kind {
+            "ProseLiteral" if matches!(self, Self::Version2(_)) => Some(26),
+            "NodeLiteral" if self.indexed() => Some(20),
+            "NodeHead" if self.indexed() => Some(21),
+            _ => kind_code(kind),
+        }
+    }
+    fn payload(self, kind: &str) -> Option<&'static str> {
+        if self.indexed() && kind == "NodeLiteral" {
+            None
+        } else {
+            kind_payload_field(kind)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -469,7 +500,8 @@ fn encode_film_with_mapping_and_limits(
         })?;
     let mut encoded_size = context_size;
     for (record_index, record) in stream.records.iter().enumerate() {
-        let payload_size = encoded_record_size(record, record_index, film_limits, aes_limits)?;
+        let payload_size =
+            encoded_record_size(record, record_index, film_limits, aes_limits, layout)?;
         enforce_limit(
             "max_record_bytes",
             payload_size,
@@ -507,7 +539,7 @@ fn encode_film_with_mapping_and_limits(
     }
 
     let mut output = encode_buffer_with_capacity(encoded_size, None, "stream")?;
-    output.extend_from_slice(&FILM_V1_PREAMBLE);
+    output.extend_from_slice(&layout.preamble());
     let mut context = 0_u8;
     if stream.profile_explicit {
         context |= CONTEXT_PROFILE;
@@ -536,7 +568,14 @@ fn encode_film_with_mapping_and_limits(
         let payload_length = usize_to_u64(payload_size, output.len(), record_index)?;
         push_uleb(&mut output, payload_length);
         let payload_start = output.len();
-        encode_record_into(&mut output, record, record_index, film_limits, aes_limits)?;
+        encode_record_into(
+            &mut output,
+            record,
+            record_index,
+            film_limits,
+            aes_limits,
+            layout,
+        )?;
         debug_assert_eq!(output.len() - payload_start, payload_size);
     }
     debug_assert_eq!(output.len(), encoded_size);
@@ -615,16 +654,16 @@ pub(crate) fn decode_film_view_with_layout<'a>(
             input.len(),
             None,
             "preamble",
-            "Film input ended inside the v1 preamble",
+            "Film input ended inside the preamble",
         ));
     }
-    if input[..FILM_V1_PREAMBLE.len()] != FILM_V1_PREAMBLE {
+    if input[..FILM_V1_PREAMBLE.len()] != layout.preamble() {
         return Err(film_error(
             "FILM_INVALID_PREAMBLE",
             0,
             None,
             "preamble",
-            "Expected O__ FF 01",
+            "Film preamble does not match the selected format",
         ));
     }
 
@@ -779,7 +818,7 @@ pub fn film_candidate_a_to_telex(
     film_to_telex(film, registered_fields)
 }
 
-fn validate_context(stream: &FilmStream) -> Result<(), FilmError> {
+pub(crate) fn validate_context(stream: &FilmStream) -> Result<(), FilmError> {
     if stream.profile.is_empty() {
         return Err(film_error(
             "FILM_ENCODE_ERROR",
@@ -1035,6 +1074,7 @@ fn encoded_record_size(
     record_index: usize,
     film_limits: &FilmLimits,
     aes_limits: &TelexLimits,
+    layout: FilmLayout,
 ) -> Result<usize, FilmError> {
     reject_duplicate_fields(record, record_index)?;
     let address = match (record.get("path"), record.get("header")) {
@@ -1059,13 +1099,13 @@ fn encoded_record_size(
             "Film records require a kind",
         )
     })?;
-    if kind_code(kind).is_none() {
+    if layout.code(kind).is_none() {
         return Err(film_error(
             "FILM_ENCODE_ERROR",
             0,
             Some(record_index),
             "kind",
-            format!("Unassigned Film v1 kind: {kind}"),
+            format!("Unassigned Film kind: {kind}"),
         ));
     }
 
@@ -1091,7 +1131,7 @@ fn encoded_record_size(
             "record",
         )?;
     }
-    if let Some(field) = kind_payload_field(kind) {
+    if let Some(field) = layout.payload(kind) {
         let payload = record.get(field).ok_or_else(|| {
             film_error(
                 "FILM_ENCODE_ERROR",
@@ -1154,6 +1194,7 @@ fn encode_record_into(
     record_index: usize,
     film_limits: &FilmLimits,
     aes_limits: &TelexLimits,
+    layout: FilmLayout,
 ) -> Result<(), FilmError> {
     reject_duplicate_fields(record, record_index)?;
     let (address_name, address) = match (record.get("path"), record.get("header")) {
@@ -1178,13 +1219,13 @@ fn encode_record_into(
             "Film records require a kind",
         )
     })?;
-    let kind_code = kind_code(kind).ok_or_else(|| {
+    let kind_code = layout.code(kind).ok_or_else(|| {
         film_error(
             "FILM_ENCODE_ERROR",
             0,
             Some(record_index),
             "kind",
-            format!("Unassigned Film v1 kind: {kind}"),
+            format!("Unassigned Film kind: {kind}"),
         )
     })?;
     let datatype = record.datatype();
@@ -1222,7 +1263,7 @@ fn encode_record_into(
             Some(record_index),
         )?;
     }
-    if let Some(field) = kind_payload_field(kind) {
+    if let Some(field) = layout.payload(kind) {
         let payload = record.get(field).ok_or_else(|| {
             film_error(
                 "FILM_ENCODE_ERROR",
@@ -1396,9 +1437,10 @@ fn decode_kind(
     layout: FilmLayout,
 ) -> Result<PhysicalKind, FilmError> {
     let name = match (layout, kind_code) {
-        (FilmLayout::Legacy, 0x14) => Some("NodeLiteral"),
-        (FilmLayout::Legacy, 0x15) => Some("NodeHead"),
-        (FilmLayout::Legacy, 0x19) => None,
+        (FilmLayout::Version2(_), 0x1a) => Some("ProseLiteral"),
+        (_, 0x14) if layout.indexed() => Some("NodeLiteral"),
+        (_, 0x15) if layout.indexed() => Some("NodeHead"),
+        (_, 0x19) if layout.indexed() => None,
         _ => kind_name(kind_code),
     }
     .ok_or_else(|| {
@@ -1407,10 +1449,10 @@ fn decode_kind(
             kind_offset,
             Some(record_index),
             "kind",
-            "Unassigned Film v1 kind code",
+            "Unassigned Film kind code",
         )
     })?;
-    let payload_field = if layout == FilmLayout::Legacy && kind_code == 0x14 {
+    let payload_field = if layout.indexed() && kind_code == 0x14 {
         None
     } else {
         kind_payload_field(name)

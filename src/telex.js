@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { indexedHeadDiagnostic, isEstablishedProse } from './header-prose.js';
 
 import {
   assertDatatypeDescriptor,
@@ -9,7 +10,12 @@ import { normalizeTelexLimits } from './limits.js';
 
 export { DEFAULT_TELEX_LIMITS, normalizeTelexLimits } from './limits.js';
 
-const VERSION_LINE = 'telex.aes=1';
+function versionLine(version = 1) {
+  if (version !== 1 && version !== 2) {
+    throw new TelexSyntaxError('Unsupported Telex version', 1, 'TELEX_INVALID_PREAMBLE');
+  }
+  return `telex.aes=${version}`;
+}
 const PROFILE_FIELD = 'profile';
 const PROJECTION_FIELD = 'projection';
 const FIELD_NAME = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$/;
@@ -95,6 +101,9 @@ export function parseTelex(input, options = {}) {
   }
   const limits = normalizeTelexLimits(options);
   assertPhysicalTelexInput(input, limits);
+  if (options.version === 2 && !input.isWellFormed()) {
+    throw new TelexSyntaxError('Invalid Unicode input', undefined, 'TELEX_INVALID_UTF8');
+  }
   if (input.startsWith('\uFEFF')) {
     throw new TelexSyntaxError('UTF-8 byte-order marks are not allowed', 1, 'TELEX_BOM');
   }
@@ -108,13 +117,14 @@ export function parseTelex(input, options = {}) {
   const lines = normalized.split('\n');
   if (hasFinalLf) lines.pop();
 
-  if (lines[0] !== VERSION_LINE) {
-    throw new TelexSyntaxError(`Expected ${VERSION_LINE}`, 1, 'TELEX_INVALID_PREAMBLE');
+  const expected = versionLine(options.version);
+  if (lines[0] !== expected) {
+    throw new TelexSyntaxError(`Expected ${expected}`, 1, 'TELEX_INVALID_PREAMBLE');
   }
 
   if (lines.length === 1) {
     return {
-      version: TELEX_VERSION,
+      version: String(options.version ?? 1),
       profile: COMPLETE_AES_PROFILE,
       profileExplicit: false,
       projection: null,
@@ -170,7 +180,7 @@ export function parseTelex(input, options = {}) {
 
   if (eventStart === lines.length) {
     return {
-      version: TELEX_VERSION,
+      version: String(options.version ?? 1),
       profile,
       profileExplicit,
       projection,
@@ -262,7 +272,7 @@ export function parseTelex(input, options = {}) {
   if (separatorWidth > 0) canonical = false;
 
   return {
-    version: TELEX_VERSION,
+    version: String(options.version ?? 1),
     profile,
     profileExplicit,
     projection,
@@ -285,8 +295,14 @@ export function encodeTelex(records, options = {}) {
   if (projection !== undefined && (typeof projection !== 'string' || projection.length === 0)) {
     throw new TypeError('Telex projection must be a non-empty string');
   }
-  assertEncodeStructuralLimits(records, profile ?? COMPLETE_AES_PROFILE, projection ?? null, limits);
-  let header = VERSION_LINE;
+  let header = versionLine(options.version);
+  const validation = validateTelexRecords(records, options);
+  assertEncodeStructuralLimits(validation);
+  if (options.version === 2) {
+    requireValidEvents(validation);
+  } else if (records.some(record => (record instanceof Map ? record.get('kind') : record?.kind) === 'ProseLiteral')) {
+    throw new TelexSyntaxError('Format 1 cannot carry prose', undefined, 'unsupported-kind');
+  }
   let decodedPayloadBytes = 0;
   if (profile !== undefined) {
     decodedPayloadBytes = addDecodedPayloadBytes(decodedPayloadBytes, profile, limits);
@@ -390,14 +406,22 @@ export function validateTelex(input, options = {}) {
   if (parsed === null || typeof parsed !== 'object' || !Array.isArray(parsed.records)) {
     throw new TypeError('Expected Telex text or a parsed Telex result');
   }
+  if (options.version !== undefined && parsed.version !== undefined && String(options.version) !== parsed.version) {
+    throw new TelexSyntaxError('Mismatched Telex version', 1, 'TELEX_INVALID_PREAMBLE');
+  }
   return validateTelexRecords(parsed.records, {
     ...options,
+    version: options.version ?? Number(parsed.version ?? 1),
     profile: parsed.profile ?? COMPLETE_AES_PROFILE,
     projection: parsed.projection ?? null,
   });
 }
 
 export function validateTelexRecords(records, options = {}) {
+  const { version = 1, nodes = 'tagged' } = options;
+  versionLine(version);
+  if (nodes !== 'indexed' && nodes !== 'tagged') throw new TypeError('Unknown AES node model');
+  const indexed = nodes === 'indexed';
   if (!Array.isArray(records)) {
     throw new TypeError('Telex records must be an array');
   }
@@ -523,7 +547,8 @@ export function validateTelexRecords(records, options = {}) {
       bodySeen = true;
     }
 
-    const knownKind = typeof event.kind === 'string' && VALUE_KINDS.has(event.kind);
+    const knownKind = typeof event.kind === 'string' && (VALUE_KINDS.has(event.kind)
+      || (version === 2 && event.kind === 'ProseLiteral') || (indexed && event.kind === 'NodeHead'));
     if (typeof event.kind === 'string' && !knownKind) {
       diagnostics.push(diagnostic(
         'AES_UNKNOWN_KIND',
@@ -534,7 +559,18 @@ export function validateTelexRecords(records, options = {}) {
 
     if (knownKind) {
       validateEventValue(event, index, diagnostics, limits);
-      validateNodeTag(event, pathDetails?.segments.at(-1), limits, diagnostics, context);
+      if (!indexed) {
+        validateNodeTag(event, pathDetails?.segments.at(-1), limits, diagnostics, context);
+      } else if (Object.hasOwn(event, 'tag')) {
+        diagnostics.push(diagnostic('AES_UNEXPECTED_TAG', 'Indexed nodes use NodeHead', context));
+      } else if (event.kind === 'NodeHead' && typeof event.value === 'string') {
+        if (profile === PARTIAL_AES_PROFILE && addressField === 'path' && pathDetails
+            && pathDetails.segments.at(-1)?.type !== 'index') {
+          diagnostics.push(indexedHeadDiagnostic({ event, pathDetails, index, address }));
+        }
+        validateCodepointLimit('max_key_segment_codepoints', event.value, limits.maxKeySegmentCodepoints,
+          diagnostics, context, 'value');
+      }
     }
     validateOptionalCoreFields(event, index, diagnostics, limits);
 
@@ -546,7 +582,7 @@ export function validateTelexRecords(records, options = {}) {
   validateRepresentedStructuralLimits(bodyEvents, limits, diagnostics);
   validateRepresentedStructuralLimits(headerEvents, limits, diagnostics);
   if (profile === COMPLETE_AES_PROFILE) {
-    validateCompleteStream(bodyEvents, diagnostics);
+    validateCompleteStream(bodyEvents, diagnostics, indexed);
     validateReferenceTargets(
       [...bodyEvents, ...(projection === AEON_DOCUMENT_PROJECTION ? headerEvents : [])],
       bodyEvents,
@@ -554,7 +590,7 @@ export function validateTelexRecords(records, options = {}) {
     );
   }
   if (projection === AEON_DOCUMENT_PROJECTION) {
-    validateCompleteStream(headerEvents, diagnostics);
+    validateCompleteStream(headerEvents, diagnostics, indexed);
     if (diagnostics.length === 0) validateHeaderOrder(headerEvents, diagnostics);
   }
   validateIdentityUniqueness(
@@ -592,7 +628,10 @@ function validateEventValue(event, index, diagnostics, limits) {
   }
   if (typeof event.value !== 'string') return;
 
-  if (event.kind === 'StringLiteral') {
+  if (event.kind === 'ProseLiteral' && !isEstablishedProse(event.value)) {
+    diagnostics.push(diagnostic('AES_INVALID_VALUE', 'Invalid established prose', { ...context, field: 'value' }));
+  }
+  if (event.kind === 'StringLiteral' || event.kind === 'ProseLiteral') {
     validateCodepointLimit('max_string_codepoints', event.value, limits.maxStringCodepoints, diagnostics, context, 'value');
   }
 
@@ -788,7 +827,7 @@ function validateHeaderOrder(events, diagnostics) {
   }
 }
 
-function validateCompleteStream(events, diagnostics) {
+function validateCompleteStream(events, diagnostics, indexed) {
   const byPath = new Map();
 
   for (const candidate of events) {
@@ -811,6 +850,8 @@ function validateCompleteStream(events, diagnostics) {
     const { event, index, address, pathDetails } = candidate;
     if (pathDetails === undefined) continue;
     if (pathDetails.segments.length === 1) {
+      const invalidHead = indexed && indexedHeadDiagnostic(candidate);
+      if (invalidHead) diagnostics.push(invalidHead);
       if (pathDetails.segments[0].type !== 'member') {
         diagnostics.push(diagnostic(
           'AES_MISSING_PARENT',
@@ -833,9 +874,13 @@ function validateCompleteStream(events, diagnostics) {
       continue;
     }
 
-    if (segment.type === 'member' && parent.event.kind !== 'ObjectNode') {
+    const invalidHead = indexed && indexedHeadDiagnostic(candidate, parent);
+    if (invalidHead) {
+      diagnostics.push(invalidHead);
+    } else if (segment.type === 'member' && parent.event.kind !== 'ObjectNode') {
       diagnostics.push(incompatibleParent(event, index, parentPath, parent.event.kind, 'ObjectNode'));
-    } else if (segment.type === 'index' && !INDEX_CONTAINER_KINDS.has(parent.event.kind)) {
+    } else if (segment.type === 'index' && !INDEX_CONTAINER_KINDS.has(parent.event.kind)
+        && !(indexed && parent.event.kind === 'NodeHead')) {
       diagnostics.push(incompatibleParent(
         event,
         index,
@@ -1014,9 +1059,8 @@ function assertTelexLimit(counter, observed, limit, line) {
   );
 }
 
-function assertEncodeStructuralLimits(records, profile, projection, limits) {
-  const exhaustion = validateTelexRecords(records, { limits, profile, projection })
-    .diagnostics.find((diagnostic) => diagnostic.code === 'AES_LIMIT_EXCEEDED');
+function assertEncodeStructuralLimits(validation) {
+  const exhaustion = validation.diagnostics.find((diagnostic) => diagnostic.code === 'AES_LIMIT_EXCEEDED');
   if (exhaustion === undefined) return;
   assertTelexLimit(exhaustion.counter, exhaustion.observed, exhaustion.limit);
 }
@@ -1293,4 +1337,75 @@ function encodePayload(payload) {
     }
   }
   return encoded;
+}
+
+export function requireValidEvents(validation) {
+  if (!validation.valid) {
+    const first = validation.diagnostics[0];
+    throw Object.assign(new Error(first.message), { code: first.code, diagnostics: validation.diagnostics });
+  }
+}
+
+/** Own the events and retain explicit profile and projection presence separately. */
+export function readAesEvents(stream, options = {}) {
+  const { context, events } = stream;
+  if (!context || typeof context !== 'object' || Array.isArray(context)
+      || Object.keys(stream).some(key => !['context', 'events'].includes(key))
+      || Object.keys(context).some(key => !['projection', 'profile'].includes(key))
+      || Object.values(context).some(value => typeof value !== 'string')) {
+    throw new TypeError('Invalid AES stream context');
+  }
+  const profile = context.profile ?? COMPLETE_AES_PROFILE;
+  const projection = context.projection ?? null;
+  requireValidEvents(validateTelexRecords(events, { ...options, version: options.version ?? 2, profile, projection }));
+  return {
+    profile, projection, profileExplicit: context.profile !== undefined,
+    projectionExplicit: context.projection !== undefined, records: structuredClone(events),
+  };
+}
+
+export function writeAesEvents(native, options = {}) {
+  const context = {};
+  if (native.profileExplicit) context.profile = native.profile;
+  if (native.projectionExplicit) context.projection = native.projection;
+  if ((!native.profileExplicit && native.profile !== COMPLETE_AES_PROFILE)
+      || (!native.projectionExplicit && native.projection !== null)) {
+    throw new TypeError('Inconsistent AES context presence');
+  }
+  const { records } = readAesEvents({ context, events: native.records }, options);
+  return { context, events: records };
+}
+
+/** Incremental UTF-8 input. Publish only a completely validated frame. */
+export class TelexReader {
+  #decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  #count = 0;
+  #source = '';
+  #closed = false;
+  #options;
+
+  constructor(options = {}) {
+    this.#options = { ...options, limits: normalizeTelexLimits(options) };
+  }
+
+  push(bytes, { final = false } = {}) {
+    if (this.#closed) throw new TypeError('Telex decoder is already closed');
+    if (!(bytes instanceof Uint8Array)) throw new TypeError('Expected UTF-8 bytes');
+    this.#closed = true;
+    this.#count += bytes.byteLength;
+    assertTelexLimit('max_input_bytes', this.#count, this.#options.limits.maxInputBytes);
+    try {
+      this.#source += this.#decoder.decode(bytes, { stream: !final });
+    } catch {
+      throw new TelexSyntaxError('Invalid UTF-8', undefined, 'TELEX_INVALID_UTF8');
+    }
+    if (!final) {
+      this.#closed = false;
+      return { status: 'incomplete' };
+    }
+    const stream = parseTelex(this.#source, this.#options);
+    this.#source = '';
+    requireValidEvents(validateTelex(stream, this.#options));
+    return { status: 'complete', stream };
+  }
 }

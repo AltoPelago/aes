@@ -181,6 +181,7 @@ impl SemanticAccumulator {
             &mut self.diagnostics,
             &mut self.events,
             crate::header_cutover::HeaderMapping::Revised,
+            None,
         );
         Ok(())
     }
@@ -199,6 +200,7 @@ impl SemanticAccumulator {
             self.projection.as_deref(),
             &self.limits,
             &mut self.diagnostics,
+            false,
         );
         let validation = ValidationResult {
             valid: self.diagnostics.is_empty(),

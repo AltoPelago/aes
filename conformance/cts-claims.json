@@ -61,5 +61,112 @@
         }
       ]
     }
-  ]
+  ],
+  "development": {
+    "cts_protocol": "cts.protocol.v2",
+    "claim_sets": [
+      {
+        "implementation": "rust",
+        "implementation_version": "0.5.0",
+        "claims": [
+          {
+            "surface": "events",
+            "snapshot_id": "events-header-prose-cts-v1-snapshot-0.1",
+            "status": "experimental",
+            "cts_protocol": "cts.protocol.v2",
+            "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+            "command": "python3 -B \"$AEONITE_CTS_ROOT/../runners/run_downstream.py\" --specs-root \"$AEONITE_SPECS_ROOT\" --lane events --sut implementations/rust/target/debug/examples/header_prose_cts",
+            "read": true,
+            "write": true,
+            "incremental_read": false,
+            "projections": [
+              "body",
+              "aeon.document.v1"
+            ]
+          },
+          {
+            "surface": "telex",
+            "snapshot_id": "telex-header-prose-cts-v1-snapshot-0.1",
+            "status": "experimental",
+            "cts_protocol": "cts.protocol.v2",
+            "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+            "command": "python3 -B \"$AEONITE_CTS_ROOT/../runners/run_downstream.py\" --specs-root \"$AEONITE_SPECS_ROOT\" --lane telex --sut implementations/rust/target/debug/examples/header_prose_cts",
+            "read": true,
+            "write": true,
+            "incremental_read": true,
+            "projections": [
+              "body",
+              "aeon.document.v1"
+            ]
+          },
+          {
+            "surface": "film",
+            "snapshot_id": "film-header-prose-cts-v1-snapshot-0.1",
+            "status": "experimental",
+            "cts_protocol": "cts.protocol.v2",
+            "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+            "command": "python3 -B \"$AEONITE_CTS_ROOT/../runners/run_downstream.py\" --specs-root \"$AEONITE_SPECS_ROOT\" --lane film --sut implementations/rust/target/debug/examples/header_prose_cts",
+            "read": true,
+            "write": true,
+            "incremental_read": true,
+            "projections": [
+              "body",
+              "aeon.document.v1"
+            ]
+          }
+        ]
+      },
+      {
+        "implementation": "javascript",
+        "implementation_version": "0.0.0",
+        "claims": [
+          {
+            "surface": "events",
+            "snapshot_id": "events-header-prose-cts-v1-snapshot-0.1",
+            "status": "experimental",
+            "cts_protocol": "cts.protocol.v2",
+            "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+            "command": "python3 -B \"$AEONITE_CTS_ROOT/../runners/run_downstream.py\" --specs-root \"$AEONITE_SPECS_ROOT\" --lane events --sut node scripts/header-prose-cts.mjs",
+            "read": true,
+            "write": true,
+            "incremental_read": false,
+            "projections": [
+              "body",
+              "aeon.document.v1"
+            ]
+          },
+          {
+            "surface": "telex",
+            "snapshot_id": "telex-header-prose-cts-v1-snapshot-0.1",
+            "status": "experimental",
+            "cts_protocol": "cts.protocol.v2",
+            "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+            "command": "python3 -B \"$AEONITE_CTS_ROOT/../runners/run_downstream.py\" --specs-root \"$AEONITE_SPECS_ROOT\" --lane telex --sut node scripts/header-prose-cts.mjs",
+            "read": true,
+            "write": true,
+            "incremental_read": true,
+            "projections": [
+              "body",
+              "aeon.document.v1"
+            ]
+          },
+          {
+            "surface": "film",
+            "snapshot_id": "film-header-prose-cts-v1-snapshot-0.1",
+            "status": "experimental",
+            "cts_protocol": "cts.protocol.v2",
+            "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+            "command": "python3 -B \"$AEONITE_CTS_ROOT/../runners/run_downstream.py\" --specs-root \"$AEONITE_SPECS_ROOT\" --lane film --sut node scripts/header-prose-cts.mjs",
+            "read": true,
+            "write": true,
+            "incremental_read": true,
+            "projections": [
+              "body",
+              "aeon.document.v1"
+            ]
+          }
+        ]
+      }
+    ]
+  }
 }

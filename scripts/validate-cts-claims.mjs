@@ -41,6 +41,29 @@ if (document.cts_protocol !== 'cts.protocol.v1') {
 }
 
 claims.forEach((claim) => validateClaim(claim, snapshots));
+if (document.development) {
+  const development = document.development;
+  const versions = {
+    rust: readFileSync(join(root, 'implementations/rust/Cargo.toml'), 'utf8').match(/^version = "([^"]+)"/mu)?.[1],
+    javascript: readJson(join(root, 'package.json'), 'package').version,
+  };
+  if (development.cts_protocol !== 'cts.protocol.v2') errors.push('Expected a protocol v2 development target');
+  for (const group of development.claim_sets ?? []) {
+    if (group.implementation_version !== versions[group.implementation]) {
+      errors.push('Unexpected development version for ' + group.implementation);
+    }
+  }
+  const entries = collectClaims(development);
+  for (const { claim, path } of entries) {
+    const target = snapshots.get(claim.snapshot_id);
+    if (target?.protocol !== development.cts_protocol || claim.cts_protocol !== target?.protocol
+        || claim.surface !== target?.lane || claim.specification_revision !== target?.specification_revision
+        || claim.status !== 'experimental' || !claim.command) {
+      errors.push('development.' + path + ' must match an experimental v2 target and provide a command');
+    }
+  }
+  claims.push(...entries);
+}
 
 if (errors.length > 0) {
   console.error(`CTS claim validation failed: ${errors.length} issue(s)`);
@@ -103,7 +126,7 @@ function validateClaim({ claim, path }, knownSnapshots) {
   }
   if (typeof claim.snapshot_id !== 'string' || claim.snapshot_id.length === 0) {
     errors.push(`${path}.snapshot_id must be a non-empty string`);
-  } else if (!knownSnapshots.has(claim.snapshot_id)) {
+  } else if (!knownSnapshots.has(claim.snapshot_id) || knownSnapshots.get(claim.snapshot_id).protocol) {
     errors.push(`${path}.snapshot_id is not present in CTS manifests: ${claim.snapshot_id}`);
   }
   if (claim.status !== 'claimed') {
@@ -136,6 +159,11 @@ function readCtsSnapshots(directory) {
   const snapshots = new Map();
   for (const file of walkJsonFiles(directory)) {
     const manifest = readJson(file, 'CTS manifest');
+    if (manifest.protocol === 'cts.protocol.v2' && Array.isArray(manifest.targets)) {
+      for (const target of manifest.targets) {
+        snapshots.set(target.snapshot_id, { ...target, protocol: manifest.protocol });
+      }
+    }
     if (Array.isArray(manifest.suites) && typeof manifest.meta?.snapshot_id === 'string') {
       const operations = new Set();
       for (const suiteRef of manifest.suites) {

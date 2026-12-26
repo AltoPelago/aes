@@ -1,0 +1,141 @@
+fn descriptor_fields(descriptor: &DatatypeDescriptor) -> Map<String, Value> {
+    let generics = descriptor
+        .generics
+        .iter()
+        .map(|arg| match arg {
+            GenericArgument::Datatype(nested) => Value::Object(descriptor_fields(nested)),
+            GenericArgument::NumberLiteral(value) => {
+                json!({"kind": "NumberLiteral", "value": value})
+            }
+        })
+        .collect();
+    let clarifiers = descriptor
+        .clarifiers
+        .iter()
+        .map(|value| {
+            json!({
+                "kind": match value.kind {
+                    ClarifierKind::StringLiteral => "StringLiteral",
+                    ClarifierKind::NumberLiteral => "NumberLiteral",
+                },
+                "value": value.value,
+            })
+        })
+        .collect();
+    Map::from_iter([
+        ("datatype".to_owned(), json!(descriptor.datatype)),
+        ("generics".to_owned(), Value::Array(generics)),
+        ("clarifiers".to_owned(), Value::Array(clarifiers)),
+    ])
+}
+
+fn record_json(record: &TelexRecord) -> Value {
+    let mut fields: Map<String, Value> = record
+        .fields()
+        .iter()
+        .map(|(key, value)| (key.clone(), json!(value)))
+        .collect();
+    if let Some(descriptor) = record.datatype() {
+        fields.extend(descriptor_fields(descriptor));
+    }
+    Value::Object(fields)
+}
+
+use aes_telex::{film::FilmStream, *};
+use serde_json::{Map, Value, json};
+pub type Result<T> = std::result::Result<T, &'static str>;
+
+fn descriptor(row: &Value) -> Result<DatatypeDescriptor> {
+    let field = |k: &str| row[k].as_array().ok_or("AES_DATATYPE_COMPONENTS");
+    let datatype = row["datatype"]
+        .as_str()
+        .ok_or("AES_DATATYPE_COMPONENTS")?
+        .to_owned();
+    let generics = field("generics")?
+        .iter()
+        .map(|v| descriptor(v).map(GenericArgument::Datatype))
+        .collect::<Result<_>>()?;
+    let clarifiers = field("clarifiers")?
+        .iter()
+        .map(|v| {
+            let kind = match v["kind"].as_str() {
+                Some("StringLiteral") => ClarifierKind::StringLiteral,
+                Some("NumberLiteral") => ClarifierKind::NumberLiteral,
+                _ => return Err("AES_DATATYPE_COMPONENTS"),
+            };
+            Ok(DatatypeClarifier {
+                kind,
+                value: v["value"]
+                    .as_str()
+                    .ok_or("AES_DATATYPE_COMPONENTS")?
+                    .to_owned(),
+            })
+        })
+        .collect::<Result<_>>()?;
+    Ok(DatatypeDescriptor {
+        datatype,
+        generics,
+        clarifiers,
+    })
+}
+pub fn from_json(stream: &Value) -> Result<FilmStream> {
+    let ctx = &stream["context"];
+    let records = stream["events"]
+        .as_array()
+        .ok_or("AES_INVALID_EVENT")?
+        .iter()
+        .map(|row| {
+            let fields = row
+                .as_object()
+                .ok_or("AES_INVALID_EVENT")?
+                .iter()
+                .filter(|(k, _)| !matches!(k.as_str(), "generics" | "clarifiers"))
+                .map(|(k, v)| Ok((k.clone(), v.as_str().ok_or("AES_INVALID_EVENT")?.to_owned())))
+                .collect::<Result<_>>()?;
+            if ["datatype", "generics", "clarifiers"]
+                .iter()
+                .any(|k| row.get(*k).is_some())
+            {
+                Ok(TelexRecord::with_datatype(fields, descriptor(row)?))
+            } else {
+                Ok(TelexRecord::new(fields))
+            }
+        })
+        .collect::<Result<_>>()?;
+    Ok(FilmStream {
+        profile: ctx["profile"]
+            .as_str()
+            .unwrap_or(COMPLETE_AES_PROFILE)
+            .to_owned(),
+        profile_explicit: ctx.get("profile").is_some(),
+        projection: ctx["projection"].as_str().map(str::to_owned),
+        projection_explicit: ctx.get("projection").is_some(),
+        records,
+    })
+}
+pub fn to_json(stream: &FilmStream) -> Value {
+    let mut context = json!({});
+    if stream.profile_explicit {
+        context["profile"] = json!(stream.profile);
+    }
+    if stream.projection_explicit {
+        context["projection"] = json!(stream.projection);
+    }
+    json!({"context":context,"events":stream.records.iter().map(record_json).collect::<Vec<_>>()})
+}
+pub fn bytes(s: &Value) -> Vec<u8> {
+    s.as_str()
+        .expect("hex")
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|p| u8::from_str_radix(std::str::from_utf8(p).expect("ascii"), 16).expect("hex"))
+        .collect()
+}
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut s = String::new();
+    for b in bytes {
+        write!(s, "{b:02x}").expect("string");
+    }
+    s
+}
