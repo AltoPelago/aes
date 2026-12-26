@@ -120,14 +120,16 @@ fn partial_heads_still_require_an_index_and_unique_fields() {
         nodes,
         &limits,
     )
-    .unwrap();
+    .expect("valid partial head");
     let fields = stream.records[0].fields().to_vec();
     for path in ["$.x", "$.x.@.a"] {
         let mut row = fields.clone();
         row[0].1 = path.into();
         stream.records[0] = aes::TelexRecord::new(row);
         assert_eq!(
-            v2::validate(&stream, nodes, &limits).unwrap_err().code(),
+            v2::validate(&stream, nodes, &limits)
+                .expect_err("invalid head address")
+                .code(),
             "AES_INVALID_NODE_HEAD"
         );
     }
@@ -151,8 +153,11 @@ fn buffered_film_limit_is_cumulative_and_terminal() {
         physical,
         TelexLimits::default(),
     );
-    reader.push(&[0; 4]).unwrap();
-    reader.push(&[0; 4]).unwrap();
-    assert_eq!(reader.push(&[0]).unwrap_err().code(), "FILM_LIMIT_EXCEEDED");
+    reader.push(&[0; 4]).expect("within buffer limit");
+    reader.push(&[0; 4]).expect("within buffer limit");
+    assert_eq!(
+        reader.push(&[0]).expect_err("excess buffered byte").code(),
+        "FILM_LIMIT_EXCEEDED"
+    );
     assert!(reader.finish().is_err());
 }
