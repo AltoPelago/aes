@@ -3,13 +3,70 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import {
   COMPLETE_AES_PROFILE, encodeTelex, TelexReader, readAesEvents, writeAesEvents,
-  requireValidEvents, validateTelexRecords,
+  requireValidEvents, validateTelexRecords, canonicalizeTelex, parseTelex, validateTelex,
 } from '../src/telex.js';
-import { IncrementalFilmDecoder, encodeFilm } from '../src/film.js';
+import { IncrementalFilmDecoder, decodeFilm, encodeFilm } from '../src/film.js';
 import { computeAesIntegrityDigest } from '../src/integrity.js';
+
+// The scoped parser and decoder observations retain explicit context,
+// error layers and multiplicity. They do not go through the cycle adapter.
+function context(stream) {
+  return {
+    ...(stream.profileExplicit && { profile: stream.profile }),
+    ...(stream.projectionExplicit && { projection: stream.projection }),
+  };
+}
+
+function events(stream) {
+  return { context: context(stream), events: stream.records };
+}
+
+function diagnosticCodes(diagnostics) {
+  return diagnostics.map(({ code }) => code).sort();
+}
+
+function observation(lane, op, f, options) {
+  if (op === 'diagnostics') {
+    const r = lane === 'telex' ? validateTelex(f.telex, options)
+      : validateTelexRecords(f.stream.events, { ...options, ...f.stream.context });
+    return { valid: r.valid, profile: r.profile, diagnostic_codes: diagnosticCodes(r.diagnostics) };
+  }
+  if (lane === 'telex') {
+    if (op === 'canonicalize') return { telex: canonicalizeTelex(f.telex, options) };
+    if (op === 'parse') {
+      const parsed = parseTelex(f.telex, options);
+      return { version: parsed.version, canonical: parsed.canonical, stream: events(parsed) };
+    }
+  }
+  if (lane === 'film') {
+    if (op === 'encode') {
+      const bytes = encodeFilm(f.stream.events, { ...options, ...f.stream.context });
+      return { bytes_hex: Buffer.from(bytes).toString('hex') };
+    }
+    if (op === 'transcode') {
+      const parsed = parseTelex(f.telex, options);
+      const bytes = encodeFilm(parsed.records, { ...options, ...context(parsed) });
+      const decoded = decodeFilm(bytes, options);
+      const telex = encodeTelex(decoded.records, { ...options, ...context(decoded) });
+      return { bytes_hex: Buffer.from(bytes).toString('hex'), telex };
+    }
+    if (op === 'decode' || op === 'reencode') {
+      const decoded = decodeFilm(Buffer.from(f.bytes_hex, 'hex'), options);
+      const wire = encodeFilm(decoded.records, { ...options, ...context(decoded) });
+      const canonical_hex = Buffer.from(wire).toString('hex');
+      return op === 'decode' ? { canonical_hex, stream: events(decoded) } : { canonical_hex };
+    }
+  }
+  throw new TypeError('Unknown observation');
+}
 
 export function exchange({ operation, fixture, capability, lane = capability.split('.')[0] }) {
   const options = { version: fixture.version ?? 2, nodes: fixture.nodes ?? 'indexed' };
+  if (fixture.limits) {
+    options.limits = Object.fromEntries(Object.entries(fixture.limits).map(([key, value]) =>
+      [key.replace(/_([a-z])/g, (_, ch) => ch.toUpperCase()), value]));
+  }
+  if (fixture.registered_fields) options.registeredFields = fixture.registered_fields;
   function read(wire) {
     if (lane === 'events') return writeAesEvents(readAesEvents(wire.stream, options), options);
     const bytes = Buffer.from(wire.bytes_hex, 'hex');
@@ -52,7 +109,7 @@ export function exchange({ operation, fixture, capability, lane = capability.spl
       requireValidEvents(validateTelexRecords(fixture.stream.events, { ...fixture.stream.context, ...options }));
       return success(observed);
     }
-    if (operation !== 'cycle') throw new TypeError('Unsupported operation');
+    if (operation !== 'cycle') return success(observation(lane, operation, fixture, options));
     const passes = [];
     let wire = fixture;
     for (let pass = 0; pass < 2; pass++) {
@@ -64,7 +121,26 @@ export function exchange({ operation, fixture, capability, lane = capability.spl
   } catch (error) {
     const code = error.diagnostics?.[0]?.code ?? error.code;
     if (!code) throw error;
-    return { result: observed, ok: false, errors: [{ code }], warnings: [] };
+    let diagnostic = { code };
+    if (lane === 'telex' && ['parse', 'canonicalize'].includes(operation)) {
+      diagnostic.line = error.line ?? null;
+    } else if (lane === 'film' && ['decode', 'reencode', 'encode', 'transcode'].includes(operation)) {
+      if (error.diagnostics?.length) {
+        // Encoders raise the event diagnostic directly, decoders report the Film layer too.
+        diagnostic = {
+          code: error.stage ? error.code : 'FILM_AES_INVALID',
+          stage: error.stage ?? 'aes',
+          diagnostic_codes: diagnosticCodes(error.diagnostics),
+        };
+      } else {
+        diagnostic = { code, stage: error.stage ?? 'film' };
+        if (fixture.locate) {
+          diagnostic.offset = error.offset;
+          diagnostic.component = error.component;
+        }
+      }
+    }
+    return { result: observed, ok: false, errors: [diagnostic], warnings: [] };
   }
 }
 

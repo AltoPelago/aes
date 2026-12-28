@@ -98,9 +98,9 @@ test('logical-depth regressions fail closed at every incremental split', () => {
 test('logical-depth errors report the first generic-bearing level, not a leaf frame', () => {
   const suite = readJson(new URL('../conformance/film/v1/suites/06-next-logical-generic-depth.json', import.meta.url));
   for (const [id, counter, observed, limit] of [
-    ['film-depth-007-nested-over-zero', 'max_generic_depth', 1, 0],
-    ['film-depth-009-deep-over-one', 'max_generic_depth', 2, 1],
-    ['film-depth-013-deeper-over-two', 'max_generic_depth', 3, 2],
+    ['film-depth-007-nested-over-one', 'max_generic_depth', 2, 1],
+    ['film-depth-009-deep-over-two', 'max_generic_depth', 3, 2],
+    ['film-depth-013-deeper-over-three', 'max_generic_depth', 4, 3],
     ['film-depth-015-components-over-limit', 'max_datatype_components', 2, 1],
     ['film-depth-017-clarifier-over-limit', 'max_clarifier_values', 1, 0],
   ]) {

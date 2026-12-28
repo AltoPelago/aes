@@ -1,7 +1,35 @@
 use aes_telex::{
-    TelexLimits, TelexRecord, encode_telex_with_limits, parse_telex_with_limits,
-    validate_telex_records_with_limits,
+    TelexLimits, TelexRecord, encode_telex_with_limits, parse_datatype_descriptor,
+    parse_telex_with_limits, validate_telex_records_with_limits,
 };
+
+#[test]
+fn generic_depth_counts_each_argument_list_once() {
+    for (source, depth) in [
+        ("int", 0),
+        ("list<int>", 1),
+        ("tuple<int,int>", 1),
+        ("list<list<int>>", 2),
+        ("list<list<list<int>>>", 3),
+    ] {
+        for maximum in 0..=3 {
+            let limits = TelexLimits {
+                max_generic_depth: maximum,
+                ..Default::default()
+            };
+            let result = parse_datatype_descriptor(source, &limits);
+            if depth > maximum {
+                assert!(
+                    result
+                        .expect_err("over-budget descriptor")
+                        .contains("max_generic_depth")
+                );
+            } else {
+                result.expect("descriptor within the depth limit");
+            }
+        }
+    }
+}
 
 #[test]
 fn publishes_altopelago_telex_limit_defaults() {
@@ -21,7 +49,7 @@ fn publishes_altopelago_telex_limit_defaults() {
             max_key_segment_codepoints: 1_024,
             max_list_items: 65_536,
             max_tuple_items: 65_536,
-            max_generic_depth: 1,
+            max_generic_depth: 2,
             max_generic_arguments: 32,
             max_clarifier_values: 1,
             max_datatype_components: 64,

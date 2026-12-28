@@ -129,7 +129,7 @@
       "id": "telex-limit-015-generic-depth-at-limit",
       "description": "Datatype recursion may equal max_generic_depth",
       "operation": "canonicalize",
-      "input": { "limits": { "max_generic_depth": 1 }, "telex": "telex.aes=1\n\npath=$.a\nkind=ListNode\ndatatype=list<list<int>>\n" },
+      "input": { "limits": { "max_generic_depth": 2 }, "telex": "telex.aes=1\n\npath=$.a\nkind=ListNode\ndatatype=list<list<int>>\n" },
       "expected": { "ok": true, "telex": "telex.aes=1\n\npath=$.a\nkind=ListNode\ndatatype=list<list<int>>\n" },
       "tags": ["limits", "max-generic-depth", "boundary"]
     },
@@ -137,7 +137,7 @@
       "id": "telex-limit-016-generic-depth-one-over",
       "description": "Datatype recursion exceeding max_generic_depth is rejected",
       "operation": "canonicalize",
-      "input": { "limits": { "max_generic_depth": 0 }, "telex": "telex.aes=1\n\npath=$.a\nkind=ListNode\ndatatype=list<list<int>>\n" },
+      "input": { "limits": { "max_generic_depth": 1 }, "telex": "telex.aes=1\n\npath=$.a\nkind=ListNode\ndatatype=list<list<int>>\n" },
       "expected": { "ok": false, "error": { "code": "TELEX_DATATYPE_LIMIT", "line": 5 } },
       "tags": ["limits", "max-generic-depth", "failure"]
     },

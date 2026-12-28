@@ -127,7 +127,7 @@ impl Default for TelexLimits {
             max_key_segment_codepoints: 1_024,
             max_list_items: 65_536,
             max_tuple_items: 65_536,
-            max_generic_depth: 1,
+            max_generic_depth: 2,
             max_generic_arguments: 32,
             max_clarifier_values: 1,
             max_datatype_components: 64,
@@ -5597,10 +5597,10 @@ fn validate_datatype_descriptor_at_depth(
             ),
         ));
     }
-    if !descriptor.generics.is_empty() && depth > limits.max_generic_depth {
+    if !descriptor.generics.is_empty() && depth + 1 > limits.max_generic_depth {
         return Err((
             "AES_DATATYPE_DEPTH",
-            limit_message("max_generic_depth", depth, limits.max_generic_depth),
+            limit_message("max_generic_depth", depth + 1, limits.max_generic_depth),
         ));
     }
     for argument in &descriptor.generics {
@@ -5706,10 +5706,10 @@ impl DatatypeParser<'_> {
         let datatype = self.parse_name()?;
         self.skip_whitespace();
         let generics = if self.peek() == Some(b'<') {
-            if depth > self.limits.max_generic_depth {
+            if depth + 1 > self.limits.max_generic_depth {
                 return self.fail(&limit_message(
                     "max_generic_depth",
-                    depth,
+                    depth + 1,
                     self.limits.max_generic_depth,
                 ));
             }

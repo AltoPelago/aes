@@ -33,7 +33,7 @@ test('publishes the AltoPelago Telex limit defaults', () => {
     maxKeySegmentCodepoints: 1_024,
     maxListItems: 65_536,
     maxTupleItems: 65_536,
-    maxGenericDepth: 1,
+    maxGenericDepth: 2,
     maxGenericArguments: 32,
     maxClarifierValues: 1,
     maxDatatypeComponents: 64,
@@ -239,7 +239,7 @@ test('datatype descriptor helpers preserve ordered duplicate clarifiers', () => 
 
 test('bounds recursive datatype decoding', () => {
   assert.throws(
-    () => parseDatatypeDescriptor('list<list<int>>', { maxDepth: 0 }),
+    () => parseDatatypeDescriptor('list<int>', { maxDepth: 0 }),
     /max_generic_depth .* exceeds configured limit/u,
   );
   assert.throws(
@@ -248,8 +248,8 @@ test('bounds recursive datatype decoding', () => {
   );
   assert.equal(
     formatDatatypeDescriptor(
-      parseDatatypeDescriptor('list<list<list<int>>>', { maxDepth: 2 }),
-      { maxDepth: 2 },
+      parseDatatypeDescriptor('list<list<list<int>>>', { maxDepth: 3 }),
+      { maxDepth: 3 },
     ),
     'list<list<list<int>>>',
   );

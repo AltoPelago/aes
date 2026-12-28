@@ -157,19 +157,16 @@ decode and construct the combined form from them on encode. Semantic hashes and
 signatures over AES records bind the expanded logical structure, not an
 encoding-specific combined spelling.
 
-AES v1 implementations guard recursive generic descriptors. Generic depth is
-the number of nested generic arguments that themselves contain generics:
-`list<int>` has depth `0`, `list<list<int>>` has depth `1`, and
-`list<list<list<int>>>` has depth `2`. The consumer selects the active maximum
-as processing policy. Exceeding it rejects the record; it never truncates the
-generic tree.
+Generic depth counts nonempty argument lists on the deepest branch.
+A scalar has depth `0`, `list<int>` has depth `1`, `list<list<int>>` has
+depth `2`, and `list<list<list<int>>>` has depth `3`. The maximum is
+inclusive. A limit of zero forbids generics. Exceeding the selected limit
+rejects the record without truncation.
 
-More precisely, assign nesting level `0` to the outer descriptor and add `1`
-when entering a datatype argument. A descriptor contributes its level to the
-generic-depth observation only when its own `generics` array is nonempty. The
-observation is the maximum contribution over the tree, or `0` when there are
-none. A leaf descriptor does not contribute an extra level merely because it
-is an argument. Sibling arguments take the maximum, not a sum. Clarifier arrays
+Assign level `1` to the outer descriptor and add `1` when entering a datatype
+argument. Only descriptors with nonempty `generics` contribute their level.
+Take the maximum contribution over all branches, or `0` if there are none.
+Clarifiers
 do not add generic depth, including clarifiers on a leaf argument such as
 `list<custom[2]>`. Their own count and datatype-component limits still apply.
 

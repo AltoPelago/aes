@@ -377,13 +377,13 @@ descriptor always yields a base datatype and both arrays, even when their
 counts are zero.
 
 Film MUST use the logical generic-depth measurement defined by `aes.events.v1`,
-not the number of encoded descriptor frames. Assign level `0` to the outer
+not the number of encoded descriptor frames. Assign level `1` to the outer
 descriptor and add `1` for each nested datatype argument. Compare that level
 with `max_generic_depth` only when the descriptor's own `generic-count` is
 nonzero. A leaf descriptor, including a leaf with clarifiers, does not add an
 observed generic level. The maximum over sibling branches is used, not their
-sum. Consequently `list<int>` fits a maximum of `0`, and `list<list<int>>` fits
-a maximum of `1`.
+sum. Consequently `list<int>` requires a maximum of at least `1`, and
+`list<list<int>>` requires at least `2`.
 
 The reader may inspect a nested descriptor's bounded name and generic count to
 distinguish a leaf from another generic-bearing level. Once a nonzero generic
