@@ -231,7 +231,7 @@ The JavaScript CTS adapter also accepts scoped parser, diagnostic, encoder,
 decoder and transcoding requests. Select these cases explicitly from a CTS
 checkout containing the candidate manifests, with `AEONITE_CTS_ROOT` pointing
 to its `cts` directory and `AEONITE_SPECS_ROOT` to specifications at
-`961f88dc1be73726a256c8d613601a6880bf336b`.
+`5fa2e306fa45fde2903959b3016f961730855a4b`.
 
 ```sh
 python3 -B "$AEONITE_CTS_ROOT/../runners/run_downstream.py" --lane events --snapshot aes-events-cts-v1-snapshot-0.3 --specs-root "$AEONITE_SPECS_ROOT" --sut node scripts/header-prose-cts.mjs
