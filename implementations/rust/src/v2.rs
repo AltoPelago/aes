@@ -105,6 +105,15 @@ pub fn validate_records(
 /// A complete frame has a single context. Default profile presence is
 /// retained independently from its effective value.
 pub fn validate(stream: &FilmStream, nodes: Nodes, limits: &TelexLimits) -> Result<(), Error> {
+    validate_with_fields(stream, nodes, &[], limits)
+}
+
+fn validate_with_fields(
+    stream: &FilmStream,
+    nodes: Nodes,
+    registered_fields: &[&str],
+    limits: &TelexLimits,
+) -> Result<(), Error> {
     if stream.records.len() > limits.max_events {
         return Err(Error::Input("AES_LIMIT_EXCEEDED"));
     }
@@ -114,7 +123,7 @@ pub fn validate(stream: &FilmStream, nodes: Nodes, limits: &TelexLimits) -> Resu
         &stream.profile,
         stream.projection.as_deref(),
         nodes,
-        &[],
+        registered_fields,
         limits,
     );
     if !result.valid {
@@ -184,7 +193,17 @@ pub fn write_telex(
     nodes: Nodes,
     limits: &TelexLimits,
 ) -> Result<String, Error> {
-    validate(stream, nodes, limits)?;
+    write_telex_with_fields(stream, nodes, &[], limits)
+}
+
+/// Write Telex 2 with the caller’s registered AES extension fields.
+pub fn write_telex_with_fields(
+    stream: &FilmStream,
+    nodes: Nodes,
+    registered_fields: &[&str],
+    limits: &TelexLimits,
+) -> Result<String, Error> {
+    validate_with_fields(stream, nodes, registered_fields, limits)?;
     encode_validated_telex(stream, limits)
 }
 
@@ -199,9 +218,21 @@ fn encode_validated_telex(stream: &FilmStream, limits: &TelexLimits) -> Result<S
     )
     .map_err(Error::Write)
 }
+
 pub fn read_film(
     bytes: &[u8],
     nodes: Nodes,
+    physical: &FilmLimits,
+    limits: &TelexLimits,
+) -> Result<FilmStream, Error> {
+    read_film_with_fields(bytes, nodes, &[], physical, limits)
+}
+
+/// Decode Film 2 and validate the recovered events with registered AES fields.
+pub fn read_film_with_fields(
+    bytes: &[u8],
+    nodes: Nodes,
+    registered_fields: &[&str],
     physical: &FilmLimits,
     limits: &TelexLimits,
 ) -> Result<FilmStream, Error> {
@@ -212,16 +243,28 @@ pub fn read_film(
         return Err(Error::Input("AES_LIMIT_EXCEEDED"));
     }
     let stream = view.to_owned_unvalidated();
-    validate(&stream, nodes, limits)?;
+    validate_with_fields(&stream, nodes, registered_fields, limits)?;
     Ok(stream)
 }
+
 pub fn write_film(
     stream: &FilmStream,
     nodes: Nodes,
     physical: &FilmLimits,
     limits: &TelexLimits,
 ) -> Result<Vec<u8>, Error> {
-    validate(stream, nodes, limits)?;
+    write_film_with_fields(stream, nodes, &[], physical, limits)
+}
+
+/// Validate the supplied events with registered AES fields before encoding Film 2.
+pub fn write_film_with_fields(
+    stream: &FilmStream,
+    nodes: Nodes,
+    registered_fields: &[&str],
+    physical: &FilmLimits,
+    limits: &TelexLimits,
+) -> Result<Vec<u8>, Error> {
+    validate_with_fields(stream, nodes, registered_fields, limits)?;
     film::encode_film_for_header_staging(stream, physical, limits, FilmLayout::Version2(nodes))
         .map_err(Error::Film)
 }

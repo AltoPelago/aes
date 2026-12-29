@@ -305,3 +305,29 @@ fn telex_two_canonicalization_checks_input_output_and_structural_limits() {
         && e.counter == Some("max_path_depth"))
     );
 }
+
+#[test]
+fn film_registration_is_explicit_for_each_read_and_write() {
+    let text = "telex.aes=2\nprofile=aes.partial.v1\n\npath=$.a.b\nkind=ProseLiteral\nvalue=Hello\nx.example.note=café\n";
+    let physical = film::FilmLimits::default();
+    let logical = TelexLimits::default();
+    let nodes = Nodes::Tagged;
+    let fields = &["x.example.note"];
+    let stream = FilmStream::from(v2::parse_telex(text, &logical).expect("Telex syntax"));
+    let wire = v2::write_film_with_fields(&stream, nodes, fields, &physical, &logical)
+        .expect("registered encoder");
+    let decoded = v2::read_film_with_fields(&wire, nodes, fields, &physical, &logical)
+        .expect("registered decoder");
+    assert_eq!(decoded, stream);
+    assert_eq!(
+        v2::write_telex_with_fields(&decoded, nodes, fields, &logical).expect("Telex"),
+        text
+    );
+    for error in [
+        v2::write_film(&stream, nodes, &physical, &logical).expect_err("unregistered write"),
+        v2::read_film(&wire, nodes, &physical, &logical).expect_err("unregistered read"),
+        v2::write_telex(&decoded, nodes, &logical).expect_err("unregistered Telex"),
+    ] {
+        assert_eq!(error.code(), "AES_UNKNOWN_FIELD");
+    }
+}

@@ -73,12 +73,26 @@ fn write(lane: &str, s: FilmStream, nodes: Nodes, old: bool) -> Result<Value> {
 }
 
 fn telex_limits(f: &Value) -> Result<TelexLimits> {
+    carrier_limits(f, None)
+}
+
+fn carrier_limits(f: &Value, mut physical: Option<&mut film::FilmLimits>) -> Result<TelexLimits> {
     let mut limits = TelexLimits::default();
     if let Some(options) = f.get("limits") {
         for (name, value) in options.as_object().ok_or("limits")? {
             let limit = usize::try_from(value.as_u64().ok_or("limits")?).map_err(|_| "limits")?;
             match name.as_str() {
-                "max_input_bytes" => limits.max_input_bytes = limit,
+                "max_input_bytes" => {
+                    limits.max_input_bytes = limit;
+                    if let Some(film) = &mut physical {
+                        film.max_input_bytes = limit;
+                    }
+                }
+                "max_record_bytes" => physical.as_mut().ok_or("limits")?.max_record_bytes = limit,
+                "max_field_bytes" => physical.as_mut().ok_or("limits")?.max_field_bytes = limit,
+                "max_buffered_bytes" => {
+                    physical.as_mut().ok_or("limits")?.max_buffered_bytes = limit
+                }
                 "max_line_bytes" => limits.max_line_bytes = limit,
                 "max_events" => limits.max_events = limit,
                 "max_fields_per_event" => limits.max_fields_per_event = limit,
@@ -187,7 +201,70 @@ fn telex_observation(op: &str, f: &Value) -> std::result::Result<Value, v2::Erro
     }
 }
 
+fn film_observation(op: &str, f: &Value) -> std::result::Result<Value, v2::Error> {
+    if f.get("version").is_some_and(|v| v != 2) {
+        return Err(v2::Error::Input("FILM_INVALID_PREAMBLE"));
+    }
+    let nodes = node_mapping(f);
+    let fields = registered_fields(f).map_err(v2::Error::Input)?;
+    let mut physical = film::FilmLimits::default();
+    let limits = carrier_limits(f, Some(&mut physical)).map_err(v2::Error::Input)?;
+    let decode = |wire: &[u8]| v2::read_film_with_fields(wire, nodes, &fields, &physical, &limits);
+    let encode = |stream: &FilmStream| {
+        v2::write_film_with_fields(stream, nodes, &fields, &physical, &limits)
+    };
+    match op {
+        "decode" | "reencode" => {
+            let stream = decode(&bytes(&f["bytes_hex"]))?;
+            let canonical_hex = hex(&encode(&stream)?);
+            let mut result = json!({"canonical_hex":canonical_hex});
+            if op == "decode" {
+                result["stream"] = to_json(&stream);
+            }
+            Ok(result)
+        }
+        "encode" => {
+            let stream = from_json(&f["stream"]).map_err(v2::Error::Input)?;
+            Ok(json!({"bytes_hex":hex(&encode(&stream)?)}))
+        }
+        "transcode" => {
+            let text = f["telex"].as_str().ok_or(v2::Error::Input("telex"))?;
+            let parsed = v2::parse_telex(text, &limits).map_err(v2::Error::Telex)?;
+            let wire = encode(&parsed.into())?;
+            let stream = decode(&wire)?;
+            let telex = v2::write_telex_with_fields(&stream, nodes, &fields, &limits)?;
+            Ok(json!({"bytes_hex":hex(&wire),"telex":telex}))
+        }
+        _ => Err(v2::Error::Input("operation")),
+    }
+}
+
+fn film_diagnostic(error: v2::Error, locate: bool) -> Value {
+    let aes = |mut codes: Vec<&str>| {
+        codes.sort_unstable();
+        json!({"stage":"aes","code":"FILM_AES_INVALID","diagnostic_codes":codes})
+    };
+    match error {
+        v2::Error::Film(e) if e.diagnostics.is_empty() => {
+            let mut result = json!({"stage":"film","code":e.code});
+            if locate {
+                result["offset"] = json!(e.offset);
+                result["component"] = json!(e.component);
+            }
+            result
+        }
+        v2::Error::Film(e) => aes(e.diagnostics.iter().map(|d| d.code).collect()),
+        v2::Error::Aes(diagnostics) => aes(diagnostics.iter().map(|d| d.code).collect()),
+        v2::Error::Input(code) if code.starts_with("AES_") => aes(vec![code]),
+        other => json!({"stage":"film","code":other.code()}),
+    }
+}
+
 fn observe(lane: &str, op: &str, f: &Value) -> std::result::Result<Value, Value> {
+    if lane == "film" && matches!(op, "decode" | "encode" | "reencode" | "transcode") {
+        return film_observation(op, f)
+            .map_err(|error| film_diagnostic(error, f["locate"] == true));
+    }
     if lane == "telex" && matches!(op, "parse" | "canonicalize" | "diagnostics") {
         return telex_observation(op, f).map_err(|error| {
             let mut diagnostic = json!({"code":error.code()});
@@ -258,6 +335,63 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn film_transcode_preserves_context_and_registered_fields() {
+        let text = "telex.aes=2\nprofile=aes.partial.v1\n\npath=$.a.b\nkind=ProseLiteral\nvalue=Hello\nx.example.note=café\n";
+        let mut f = json!({"nodes":"tagged","telex":text,"registered_fields":["x.example.note"]});
+        let result = observe("film", "transcode", &f).expect("transcode");
+        assert_eq!(result["telex"], text);
+        f["bytes_hex"] = result["bytes_hex"].clone();
+        let decoded = observe("film", "decode", &f).expect("decode");
+        assert_eq!(decoded["canonical_hex"], f["bytes_hex"]);
+        assert_eq!(
+            decoded["stream"]["context"],
+            json!({"profile":"aes.partial.v1"})
+        );
+        assert_eq!(decoded["stream"]["events"][0]["x.example.note"], "café");
+        assert_eq!(
+            observe("film", "reencode", &f),
+            Ok(json!({"canonical_hex":f["bytes_hex"]}))
+        );
+        f["stream"] = decoded["stream"].clone();
+        assert_eq!(
+            observe("film", "encode", &f),
+            Ok(json!({"bytes_hex":f["bytes_hex"]}))
+        );
+        f["limits"] = json!({"max_events":0});
+        for op in ["encode", "decode"] {
+            assert_eq!(
+                observe("film", op, &f),
+                Err(json!({
+                    "stage":"aes","code":"FILM_AES_INVALID","diagnostic_codes":["AES_LIMIT_EXCEEDED"]
+                }))
+            );
+        }
+    }
+
+    #[test]
+    fn film_reports_physical_location_only_when_requested() {
+        let mut f = json!({"nodes":"tagged","bytes_hex":"4f5f5fff020008001405242e746167"});
+        assert_eq!(
+            observe("film", "decode", &f),
+            Err(json!({"stage":"film","code":"FILM_INVALID_KIND"}))
+        );
+        f["locate"] = json!(true);
+        assert_eq!(
+            observe("film", "decode", &f),
+            Err(json!({
+                "stage":"film","code":"FILM_INVALID_KIND","offset":8,"component":"kind"
+            }))
+        );
+        f["limits"] = json!({"max_input_bytes":0});
+        assert_eq!(
+            observe("film", "decode", &f),
+            Err(json!({
+                "stage":"film","code":"FILM_LIMIT_EXCEEDED","offset":0,"component":"stream"
+            }))
+        );
+    }
 
     #[test]
     fn telex_error_envelopes_retain_line_presence() {
