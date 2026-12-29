@@ -187,7 +187,19 @@ container. Reuse on separate branches is allowed.
 
 ### Materialized weight
 
-**Development decision for the next policy revision.** One unit corresponds
+**Development counter revision `aes-occurrences-v1`.** The header/prose
+implementations use this counter for every finalization entry point, including
+existing Telex streams. This is a breaking change from the published leaf
+counter below. The file identifier and version still identify the immutable
+numeric limits. They do not select an older implementation of the counter.
+The effective Telex configuration in TypeScript, Rust and Python and the
+TypeScript Film configuration expose `materialized_weight_model`
+(TypeScript `materializedWeightModel`) separately from the file version.
+Consumers migrating a 1.0.0 file should review its threshold before use.
+A budget of one formerly covered a copy of `[1]` and now covers only the
+empty list or one scalar. The published file and historical results are unchanged.
+
+One unit corresponds
 to one record under the applicable portable AES event model for a structural
 occurrence actually produced by reference expansion. Implementations can
 calculate this weight without constructing an intermediate AES stream.
@@ -263,7 +275,7 @@ still costs two units. Moving receiver metadata into the JSON node creates
 no extra AES occurrence. An omitted indexed item keeps the existing
 `@sourceItems` convention for selected attributes.
 
-**Published v1.0.0 accounting.**
+**Historical published v1.0.0 accounting (before the header/prose change).**
 Materialized weight counts concrete represented leaves produced by clone
 expansion. Scalar values and pointer references each weigh `1`; an AEON node
 head also weighs `1`. Object, list, and tuple wrapper nodes weigh `0`, while
