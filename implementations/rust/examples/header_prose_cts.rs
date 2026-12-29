@@ -77,6 +77,76 @@ fn write(lane: &str, s: FilmStream, nodes: Nodes, old: bool) -> Result<Value> {
     };
     Ok(json!({"bytes_hex":hex(&data)}))
 }
+
+fn event_limits(f: &Value) -> Result<TelexLimits> {
+    let mut limits = TelexLimits::default();
+    if let Some(options) = f.get("limits") {
+        for (name, value) in options.as_object().ok_or("limits")? {
+            let limit = usize::try_from(value.as_u64().ok_or("limits")?).map_err(|_| "limits")?;
+            match name.as_str() {
+                "max_events" => limits.max_events = limit,
+                "max_fields_per_event" => limits.max_fields_per_event = limit,
+                "max_decoded_payload_bytes" => limits.max_decoded_payload_bytes = limit,
+                "max_path_depth" => limits.max_path_depth = limit,
+                "max_path_characters" => limits.max_path_characters = limit,
+                "max_attribute_depth" => limits.max_attribute_depth = limit,
+                "max_value_nesting_depth" => limits.max_value_nesting_depth = limit,
+                "max_string_codepoints" => limits.max_string_codepoints = limit,
+                "max_key_segment_codepoints" => limits.max_key_segment_codepoints = limit,
+                "max_list_items" => limits.max_list_items = limit,
+                "max_tuple_items" => limits.max_tuple_items = limit,
+                "max_generic_depth" => limits.max_generic_depth = limit,
+                "max_generic_arguments" => limits.max_generic_arguments = limit,
+                "max_clarifier_values" => limits.max_clarifier_values = limit,
+                "max_datatype_components" => limits.max_datatype_components = limit,
+                _ => return Err("limits"),
+            }
+        }
+    }
+    Ok(limits)
+}
+
+fn event_diagnostics(f: &Value, nodes: Nodes) -> Result<Value> {
+    let stream = &f["stream"];
+    let context = &stream["context"];
+    let profile = match context.get("profile") {
+        None => COMPLETE_AES_PROFILE,
+        Some(value) => value.as_str().filter(|v| !v.is_empty()).ok_or("profile")?,
+    };
+    let projection = context
+        .get("projection")
+        .map(|value| value.as_str().filter(|v| !v.is_empty()).ok_or("projection"))
+        .transpose()?;
+    let limits = event_limits(f)?;
+    let rows = stream["events"].as_array().ok_or("AES_INVALID_EVENT")?;
+    if rows.len() > limits.max_events {
+        return Ok(
+            json!({"valid":false,"profile":profile,"diagnostic_codes":["AES_LIMIT_EXCEEDED"]}),
+        );
+    }
+    let registered = match f.get("registered_fields") {
+        None => vec![],
+        Some(fields) => fields
+            .as_array()
+            .ok_or("registered_fields")?
+            .iter()
+            .map(|v| v.as_str().ok_or("registered_fields"))
+            .collect::<Result<Vec<_>>>()?,
+    };
+    let mut codes = Vec::new();
+    let mut records = Vec::with_capacity(rows.len());
+    for row in rows {
+        match record_from_json(row, &mut codes) {
+            Ok(record) => records.push(record),
+            Err(code) => codes.push(code),
+        }
+    }
+    let result = v2::validate_records(&records, profile, projection, nodes, &registered, &limits);
+    codes.extend(result.diagnostics.iter().map(|d| d.code));
+    codes.sort_unstable();
+    Ok(json!({"valid":codes.is_empty(),"profile":result.profile,"diagnostic_codes":codes}))
+}
+
 fn run(lane: &str, op: &str, f: &Value) -> Result<Value> {
     let nodes = if f["nodes"] == "tagged" {
         Nodes::Tagged
@@ -84,6 +154,7 @@ fn run(lane: &str, op: &str, f: &Value) -> Result<Value> {
         Nodes::Indexed
     };
     match op {
+        "diagnostics" if lane == "events" => event_diagnostics(f, nodes),
         "aes" => {
             let s = from_json(&f["stream"])?;
             v2::validate(&s, nodes, &Default::default()).map_err(|e| e.code())?;
@@ -134,4 +205,42 @@ fn main() {
         "{}",
         json!({"protocol":req["protocol"],"case_id":req["case_id"],"capability":req["capability"],"ok":errors.is_empty(),"errors":errors,"warnings":[],"result":body})
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagnostics_collect_independent_errors_with_multiplicity() {
+        let f = json!({"nodes":"tagged","stream":{"events":[
+            {"path":"$.a","kind":"NodeLiteral","datatype":"custom",
+             "generics":[{"kind":"StringLiteral","value":"int"}],"clarifiers":[]},
+            {"path":"$.b","kind":"NodeLiteral"}
+        ]}});
+        assert_eq!(
+            run("events", "diagnostics", &f),
+            Ok(json!({
+                "valid":false,"profile":"aes.complete.v1",
+                "diagnostic_codes":["AES_INVALID_DATATYPE","AES_INVALID_TAG","AES_INVALID_TAG"]
+            }))
+        );
+        assert_eq!(run("events", "read", &f), Err("AES_INVALID_DATATYPE"));
+    }
+
+    #[test]
+    fn diagnostics_honor_context_registration_and_zero_limit() {
+        let mut f = json!({"stream":{"context":{"profile":"aes.partial.v1"},
+            "events":[{"path":"$.a.b","kind":"ObjectNode","x.test":"ok"}]},
+            "registered_fields":["x.test"]});
+        let check = |f: &Value| run("events", "diagnostics", f).expect("completed report");
+        assert_eq!(
+            check(&f),
+            json!({"profile":"aes.partial.v1","valid":true,"diagnostic_codes":[]})
+        );
+        f["registered_fields"] = json!([]);
+        assert_eq!(check(&f)["diagnostic_codes"], json!(["AES_UNKNOWN_FIELD"]));
+        f["limits"] = json!({"max_events":0});
+        assert_eq!(check(&f)["diagnostic_codes"], json!(["AES_LIMIT_EXCEEDED"]));
+    }
 }

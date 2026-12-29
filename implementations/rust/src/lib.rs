@@ -3552,6 +3552,19 @@ fn prepare_event_candidates_into<R: RecordView>(
                     .at_record(index, address)
                     .with_field(field),
             );
+            // The root is a parsed address with no member segment. Unlike
+            // malformed paths it also fails complete body ancestry. It must
+            // never enter the index as a record that could own children.
+            if nodes.is_some()
+                && profile == COMPLETE_AES_PROFILE
+                && address_field == Some(AddressField::Path)
+                && address == Some("$")
+            {
+                diagnostics.push(
+                    Diagnostic::new("AES_MISSING_PARENT", "The root has no parent event")
+                        .at_record(index, address),
+                );
+            }
         }
         match address_field {
             Some(AddressField::Header) => {
@@ -3639,9 +3652,13 @@ fn prepare_event_candidates_into<R: RecordView>(
                             .as_ref()
                             .map(|details| details as &dyn PathDetailsView)
                     });
-                // The terminal selector is local, even without partial-stream ancestry.
+                // A partial body checks the local selector only for a supplied
+                // head value. Complete planes also check structural placement.
+                let partial_body =
+                    profile == PARTIAL_AES_PROFILE && address_field == Some(AddressField::Path);
                 if indexed
                     && kind == Some("NodeHead")
+                    && (!partial_body || event.contains("value"))
                     && details.is_some_and(|path| {
                         path.last().map(|segment| segment.kind) != Some(Segment::Index)
                     })

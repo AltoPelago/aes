@@ -49,6 +49,13 @@ same semantic checks, completeness rules, reference checks, datatype checks,
 and `TelexLimits` run before encoding. `TelexRecord` remains the extensible
 surface for parsing, registered fields, and generic Telex tooling.
 
+For the opt-in v2 event vocabulary, `v2::validate_records` accepts the
+effective profile, projection, node mapping, registered extension names and
+limits. Its `ValidationResult` retains every diagnostic. The
+`header_prose_cts` example exposes this as `events.diagnostics`, sorting
+codes without removing duplicates. A completed diagnostic report can
+describe an invalid stream. Use `v2::Events::import` for validated import.
+
 The default stream contains body events only. The optional
 `aeon.document.v1` projection adds flat `header` records in a disjoint address
 plane; it remains independent of the complete/partial AES profile selection.

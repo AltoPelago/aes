@@ -161,3 +161,54 @@ fn buffered_film_limit_is_cumulative_and_terminal() {
     );
     assert!(reader.finish().is_err());
 }
+
+fn event_codes(profile: &str, nodes: Nodes, fields: &[(&str, &str)]) -> Vec<&'static str> {
+    let event = aes::TelexRecord::new(
+        fields
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    );
+    let result = v2::validate_records(&[event], profile, None, nodes, &[], &TelexLimits::default());
+    assert_eq!(result.profile, profile);
+    assert_eq!(result.valid, result.diagnostics.is_empty());
+    result.diagnostics.iter().map(|d| d.code).collect()
+}
+
+#[test]
+fn event_root_requires_a_member_only_in_a_complete_body() {
+    let root = [("path", "$"), ("kind", "StringLiteral"), ("value", "")];
+    for nodes in [Nodes::Tagged, Nodes::Indexed] {
+        assert_eq!(
+            event_codes(COMPLETE_AES_PROFILE, nodes, &root),
+            ["AES_INVALID_PATH", "AES_MISSING_PARENT"]
+        );
+        assert_eq!(
+            event_codes(PARTIAL_AES_PROFILE, nodes, &root),
+            ["AES_INVALID_PATH"]
+        );
+        let empty_key = [("path", r#"$.[""]"#), root[1], root[2]];
+        assert!(event_codes(COMPLETE_AES_PROFILE, nodes, &empty_key).is_empty());
+        let malformed = [("path", "$."), root[1], root[2]];
+        assert_eq!(
+            event_codes(COMPLETE_AES_PROFILE, nodes, &malformed),
+            ["AES_INVALID_PATH"]
+        );
+    }
+}
+
+#[test]
+fn event_partial_head_checks_value_before_position() {
+    let head = [("path", "$.head"), ("kind", "NodeHead"), ("value", "item")];
+    assert_eq!(
+        event_codes(PARTIAL_AES_PROFILE, Nodes::Indexed, &head[..2]),
+        ["AES_MISSING_VALUE"]
+    );
+    assert_eq!(
+        event_codes(PARTIAL_AES_PROFILE, Nodes::Indexed, &head),
+        ["AES_INVALID_NODE_HEAD"]
+    );
+    let mut codes = event_codes(COMPLETE_AES_PROFILE, Nodes::Indexed, &head[..2]);
+    codes.sort_unstable();
+    assert_eq!(codes, ["AES_INVALID_NODE_HEAD", "AES_MISSING_VALUE"]);
+}

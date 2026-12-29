@@ -68,6 +68,40 @@ pub fn valid_prose(text: &str) -> bool {
     !matches!(common, Some(b' ' | b'\t'))
 }
 
+/// Validate portable v2 records independently of carrier framing. Return the
+/// effective profile and every diagnostic, including repeated occurrences.
+/// Field registrations apply only to this validation, never to a later import.
+#[must_use]
+pub fn validate_records(
+    records: &[TelexRecord],
+    profile: &str,
+    projection: Option<&str>,
+    nodes: Nodes,
+    registered_fields: &[&str],
+    limits: &TelexLimits,
+) -> ValidationResult {
+    if records.len() > limits.max_events {
+        return ValidationResult {
+            valid: false,
+            profile: profile.to_owned(),
+            diagnostics: vec![limit_diagnostic(
+                "max_events",
+                records.len(),
+                limits.max_events,
+            )],
+        };
+    }
+    validate_selected(
+        records,
+        profile,
+        projection,
+        registered_fields,
+        limits,
+        header_cutover::HeaderMapping::Revised,
+        Some(nodes),
+    )
+}
+
 /// A complete frame has a single context. Default profile presence is
 /// retained independently from its effective value.
 pub fn validate(stream: &FilmStream, nodes: Nodes, limits: &TelexLimits) -> Result<(), Error> {
@@ -75,14 +109,13 @@ pub fn validate(stream: &FilmStream, nodes: Nodes, limits: &TelexLimits) -> Resu
         return Err(Error::Input("AES_LIMIT_EXCEEDED"));
     }
     film::validate_context(stream).map_err(Error::Film)?;
-    let result = validate_selected(
+    let result = validate_records(
         &stream.records,
         &stream.profile,
         stream.projection.as_deref(),
+        nodes,
         &[],
         limits,
-        header_cutover::HeaderMapping::Revised,
-        Some(nodes),
     );
     if !result.valid {
         return Err(Error::Aes(result.diagnostics));
