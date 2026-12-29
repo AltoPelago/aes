@@ -227,11 +227,13 @@ version 1 APIs reject prose.
 
 ## Header and prose snapshot candidates
 
-The JavaScript CTS adapter also accepts scoped parser, diagnostic, encoder,
+The JavaScript and Rust CTS adapters accept scoped parser, diagnostic, encoder,
 decoder and transcoding requests. Select these cases explicitly from a CTS
 checkout containing the candidate manifests, with `AEONITE_CTS_ROOT` pointing
-to its `cts` directory and `AEONITE_SPECS_ROOT` to specifications at
-`5fa2e306fa45fde2903959b3016f961730855a4b`.
+to its `cts` directory. Set `AEONITE_SPECS_ROOT` to the checkout identified by
+`specification_revision` in that checkout's
+`cts/header-prose/snapshots/1/index.json`. The reviewed M2.2.3 candidates use
+`d1ca963f2b39622c6ac96543c4f8c3d8791eeae1`.
 
 ```sh
 python3 -B "$AEONITE_CTS_ROOT/../runners/run_downstream.py" --lane events --snapshot aes-events-cts-v1-snapshot-0.3 --specs-root "$AEONITE_SPECS_ROOT" --sut node scripts/header-prose-cts.mjs
@@ -244,6 +246,7 @@ the event stream's validity. It retains the effective profile and sorted
 diagnostic codes, including repeats. Telex parser cases check canonical
 spelling and explicit context. Film observations distinguish physical errors
 from AES validation, with offsets and components where selected. These
-candidate commands leave the existing claim sets unchanged. The Rust adapter
-supports the earlier operations and tagged round trips. Its full candidate
-coverage remains open.
+candidate commands leave the existing claim sets unchanged. For Rust, build the
+adapter with the Cargo command above and replace `node scripts/header-prose-cts.mjs`
+after `--sut` with `implementations/rust/target/debug/examples/header_prose_cts`.
+Both adapters cover 149 Events, 145 Telex and 224 Film candidate cases.

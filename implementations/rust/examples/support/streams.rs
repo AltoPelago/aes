@@ -107,7 +107,20 @@ pub fn record_from_json(row: &Value, errors: &mut Vec<&'static str>) -> Result<T
             Some(value) => Some((k.clone(), value.to_owned())),
             None => {
                 errors.push("AES_INVALID_PAYLOAD");
-                None
+                // Preserve presence where it independently controls field
+                // admission. A dual address must never enter either index.
+                // These empty slots are diagnostic-only and cannot be emitted.
+                let presence_only = match k.as_str() {
+                    "header" => obj.contains_key("path"),
+                    "path" => obj.contains_key("header"),
+                    "value" => matches!(
+                        row["kind"].as_str(),
+                        Some("ObjectNode" | "ListNode" | "TupleLiteral" | "NodeLiteral")
+                    ),
+                    "kind" | "datatype" | "identity" | "origin" | "span" => false,
+                    _ => true, // tag or extension
+                };
+                presence_only.then(|| (k.clone(), String::new()))
             }
         })
         .collect::<Vec<_>>();

@@ -378,6 +378,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn malformed_address_does_not_create_a_parent_or_a_duplicate() {
+        for second in ["$.a.b", "$.a"] {
+            let f = json!({"nodes":"tagged","stream":{"events":[
+                {"path":"$.a","header":42,"kind":"ObjectNode"},
+                {"path":second,"kind":"ListNode","tag":12,"value":null,"x.example.bad":false}
+            ]}});
+            let mut codes = vec!["AES_INVALID_PAYLOAD"; 4];
+            codes.extend([
+                "AES_MULTIPLE_ADDRESSES",
+                "AES_UNKNOWN_FIELD",
+                "AES_UNEXPECTED_TAG",
+                "AES_UNEXPECTED_VALUE",
+            ]);
+            if second == "$.a.b" {
+                codes.push("AES_MISSING_PARENT");
+            }
+            codes.sort_unstable();
+            assert_eq!(
+                observe("events", "diagnostics", &f).expect("report")["diagnostic_codes"],
+                json!(codes)
+            );
+            assert_eq!(
+                observe("film", "encode", &f).expect_err("rejected")["diagnostic_codes"],
+                json!(codes)
+            );
+        }
+    }
+
+    #[test]
     fn malformed_fields_preserve_other_event_diagnostics_and_parents() {
         let f = json!({"nodes":"tagged","stream":{"events":[
             {"path":"$.a","kind":"ObjectNode","identity":123,"origin":3},

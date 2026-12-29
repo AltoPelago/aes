@@ -3566,6 +3566,7 @@ fn prepare_event_candidates_into<R: RecordView>(
                     }),
                 index,
                 address_field,
+                nodes.is_some(),
                 limits,
                 diagnostics,
             );
@@ -3699,7 +3700,8 @@ fn prepare_event_candidates_into<R: RecordView>(
                             .at_record(index, address),
                     );
                 }
-                let reference = validate_event_value(event, index, limits, diagnostics);
+                let reference =
+                    validate_event_value(event, index, nodes.is_some(), limits, diagnostics);
                 if indexed && kind == Some("NodeLiteral") {
                     if event.get("tag").is_some() {
                         diagnostics.push(
@@ -3913,6 +3915,7 @@ fn validate_node_tag<R: RecordView>(
 fn validate_event_value<'a, R: RecordView>(
     event: &'a R,
     index: usize,
+    compact_paths: bool,
     limits: &TelexLimits,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<&'a str> {
@@ -4045,6 +4048,7 @@ fn validate_event_value<'a, R: RecordView>(
                     .map(|details| details as &dyn PathDetailsView),
                 index,
                 Some(AddressField::Path),
+                compact_paths,
                 limits,
                 diagnostics,
             );
@@ -4142,6 +4146,7 @@ fn validate_path_limits(
     details: Option<&dyn PathDetailsView>,
     index: usize,
     address_field: Option<AddressField>,
+    compact_paths: bool,
     limits: &TelexLimits,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -4183,6 +4188,10 @@ fn validate_path_limits(
             );
         }
         if details.max_member_codepoints() > limits.max_key_segment_codepoints {
+            // Repeating the complete address per failing segment makes
+            // rejection quadratic. In v2 retain it on the first occurrence,
+            // with record, field and counter evidence on every occurrence.
+            let mut diagnostic_path = Some(path);
             details.visit_segments(&mut |segment| {
                 if let Some(observed) = segment.member_codepoints
                     && observed > limits.max_key_segment_codepoints
@@ -4193,9 +4202,12 @@ fn validate_path_limits(
                             observed,
                             limits.max_key_segment_codepoints,
                         )
-                        .at_record(index, Some(path))
+                        .at_record(index, diagnostic_path)
                         .with_field(field),
                     );
+                    if compact_paths {
+                        diagnostic_path = None;
+                    }
                 }
             });
         }

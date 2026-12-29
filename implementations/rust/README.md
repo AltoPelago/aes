@@ -54,7 +54,9 @@ effective profile, projection, node mapping, registered extension names and
 limits. Its `ValidationResult` retains every diagnostic. The
 `header_prose_cts` example exposes this as `events.diagnostics`, sorting
 codes without removing duplicates. A completed diagnostic report can
-describe an invalid stream. Use `v2::Events::import` for validated import.
+describe an invalid stream. For repeated key-segment limit failures in one
+address, the first diagnostic carries the path. Each occurrence retains
+the record index, field and counter details. Use `v2::Events::import` for validated import.
 
 Telex 2 exposes three operations for separate conformance checks.
 `v2::parse_telex` reports syntax, explicit context and canonical spelling.

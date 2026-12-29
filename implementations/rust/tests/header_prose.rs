@@ -439,3 +439,36 @@ fn complete_heads_check_the_parent_before_placement() {
     );
     assert_eq!(codes("$.n"), ["AES_INVALID_NODE_HEAD"]);
 }
+
+#[test]
+fn repeated_segment_errors_retain_one_path_per_address() {
+    for width in [32, 64] {
+        let limits = TelexLimits {
+            max_key_segment_codepoints: 1,
+            ..Default::default()
+        };
+        let path = format!("${}", ".xx".repeat(width));
+        let input =
+            format!("telex.aes=2\nprofile=aes.partial.v1\n\npath={path}\nkind=ObjectNode\n");
+        let r = v2::validate_telex(&input, Nodes::Tagged, &[], &limits).expect("syntax");
+        assert_eq!(r.diagnostics.len(), width);
+        assert!(
+            r.diagnostics
+                .iter()
+                .all(|d| d.record == Some(0) && d.counter == Some("max_key_segment_codepoints"))
+        );
+        assert_eq!(
+            r.diagnostics
+                .iter()
+                .filter_map(|d| d.path.as_deref())
+                .collect::<Vec<_>>(),
+            [path.as_str()]
+        );
+        assert_eq!(
+            v2::canonicalize_telex(&input, Nodes::Tagged, &[], &limits)
+                .expect_err("limit")
+                .code(),
+            "TELEX_LIMIT_EXCEEDED"
+        );
+    }
+}
