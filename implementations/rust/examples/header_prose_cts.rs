@@ -28,13 +28,7 @@ fn read(lane: &str, f: &Value, nodes: Nodes) -> Result<FilmStream> {
             return Err(err.code);
         }
         let doc = parse_telex(text).map_err(|e| e.code)?;
-        return Ok(FilmStream {
-            profile: doc.profile,
-            profile_explicit: doc.profile_explicit,
-            projection: doc.projection,
-            projection_explicit: doc.projection_explicit,
-            records: doc.records,
-        });
+        return Ok(doc.into());
     }
     let carrier = if lane == "telex" {
         Carrier::Telex
@@ -78,12 +72,14 @@ fn write(lane: &str, s: FilmStream, nodes: Nodes, old: bool) -> Result<Value> {
     Ok(json!({"bytes_hex":hex(&data)}))
 }
 
-fn event_limits(f: &Value) -> Result<TelexLimits> {
+fn telex_limits(f: &Value) -> Result<TelexLimits> {
     let mut limits = TelexLimits::default();
     if let Some(options) = f.get("limits") {
         for (name, value) in options.as_object().ok_or("limits")? {
             let limit = usize::try_from(value.as_u64().ok_or("limits")?).map_err(|_| "limits")?;
             match name.as_str() {
+                "max_input_bytes" => limits.max_input_bytes = limit,
+                "max_line_bytes" => limits.max_line_bytes = limit,
                 "max_events" => limits.max_events = limit,
                 "max_fields_per_event" => limits.max_fields_per_event = limit,
                 "max_decoded_payload_bytes" => limits.max_decoded_payload_bytes = limit,
@@ -117,22 +113,14 @@ fn event_diagnostics(f: &Value, nodes: Nodes) -> Result<Value> {
         .get("projection")
         .map(|value| value.as_str().filter(|v| !v.is_empty()).ok_or("projection"))
         .transpose()?;
-    let limits = event_limits(f)?;
+    let limits = telex_limits(f)?;
     let rows = stream["events"].as_array().ok_or("AES_INVALID_EVENT")?;
     if rows.len() > limits.max_events {
         return Ok(
             json!({"valid":false,"profile":profile,"diagnostic_codes":["AES_LIMIT_EXCEEDED"]}),
         );
     }
-    let registered = match f.get("registered_fields") {
-        None => vec![],
-        Some(fields) => fields
-            .as_array()
-            .ok_or("registered_fields")?
-            .iter()
-            .map(|v| v.as_str().ok_or("registered_fields"))
-            .collect::<Result<Vec<_>>>()?,
-    };
+    let registered = registered_fields(f)?;
     let mut codes = Vec::new();
     let mut records = Vec::with_capacity(rows.len());
     for row in rows {
@@ -142,17 +130,81 @@ fn event_diagnostics(f: &Value, nodes: Nodes) -> Result<Value> {
         }
     }
     let result = v2::validate_records(&records, profile, projection, nodes, &registered, &limits);
-    codes.extend(result.diagnostics.iter().map(|d| d.code));
-    codes.sort_unstable();
-    Ok(json!({"valid":codes.is_empty(),"profile":result.profile,"diagnostic_codes":codes}))
+    Ok(diagnostic_report(result, codes))
 }
 
-fn run(lane: &str, op: &str, f: &Value) -> Result<Value> {
-    let nodes = if f["nodes"] == "tagged" {
+fn registered_fields(f: &Value) -> Result<Vec<&str>> {
+    match f.get("registered_fields") {
+        None => Ok(vec![]),
+        Some(fields) => fields
+            .as_array()
+            .ok_or("registered_fields")?
+            .iter()
+            .map(|v| v.as_str().ok_or("registered_fields"))
+            .collect(),
+    }
+}
+
+fn diagnostic_report(result: ValidationResult, mut codes: Vec<&'static str>) -> Value {
+    codes.extend(result.diagnostics.iter().map(|d| d.code));
+    codes.sort_unstable();
+    json!({"valid":codes.is_empty(),"profile":result.profile,"diagnostic_codes":codes})
+}
+
+fn node_mapping(f: &Value) -> Nodes {
+    if f["nodes"] == "tagged" {
         Nodes::Tagged
     } else {
         Nodes::Indexed
-    };
+    }
+}
+
+fn telex_observation(op: &str, f: &Value) -> std::result::Result<Value, v2::Error> {
+    if f.get("version").is_some_and(|v| v != 2) {
+        return Err(v2::Error::Input("TELEX_INVALID_PREAMBLE"));
+    }
+    let text = f["telex"].as_str().ok_or(v2::Error::Input("telex"))?;
+    let limits = telex_limits(f).map_err(v2::Error::Input)?;
+    let nodes = node_mapping(f);
+    let fields = registered_fields(f).map_err(v2::Error::Input)?;
+    match op {
+        "parse" => {
+            let doc = v2::parse_telex(text, &limits).map_err(v2::Error::Telex)?;
+            let version = doc.version.clone();
+            let canonical = doc.canonical;
+            Ok(json!({"version":version, "canonical":canonical, "stream":to_json(&doc.into())}))
+        }
+        "canonicalize" => {
+            let telex = v2::canonicalize_telex(text, nodes, &fields, &limits)?;
+            Ok(json!({"telex":telex}))
+        }
+        "diagnostics" => {
+            let result =
+                v2::validate_telex(text, nodes, &fields, &limits).map_err(v2::Error::Telex)?;
+            Ok(diagnostic_report(result, Vec::new()))
+        }
+        _ => Err(v2::Error::Input("operation")),
+    }
+}
+
+fn observe(lane: &str, op: &str, f: &Value) -> std::result::Result<Value, Value> {
+    if lane == "telex" && matches!(op, "parse" | "canonicalize" | "diagnostics") {
+        return telex_observation(op, f).map_err(|error| {
+            let mut diagnostic = json!({"code":error.code()});
+            if matches!(op, "parse" | "canonicalize") {
+                diagnostic["line"] = match error {
+                    v2::Error::Telex(e) => json!(e.line),
+                    _ => Value::Null,
+                };
+            }
+            diagnostic
+        });
+    }
+    run(lane, op, f).map_err(|code| json!({"code":code}))
+}
+
+fn run(lane: &str, op: &str, f: &Value) -> Result<Value> {
+    let nodes = node_mapping(f);
     match op {
         "diagnostics" if lane == "events" => event_diagnostics(f, nodes),
         "aes" => {
@@ -190,12 +242,8 @@ fn main() {
     assert_eq!(req["protocol"], "cts.protocol.v2");
     let f = &req["fixture"];
     let op = req["operation"].as_str().expect("operation");
-    let result = run(req["lane"].as_str().expect("lane"), op, f);
-    let errors = result
-        .as_ref()
-        .err()
-        .map(|e| vec![json!({"code":e})])
-        .unwrap_or_default();
+    let result = observe(req["lane"].as_str().expect("lane"), op, f);
+    let errors: Vec<_> = result.as_ref().err().cloned().into_iter().collect();
     let body = match op {
         "validate" => json!({"original":f["stream"]["events"][0],"emitted":[]}),
         "aes" => result.unwrap_or_else(|_| json!({"inputs_hex":[]})),
@@ -210,6 +258,47 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn telex_error_envelopes_retain_line_presence() {
+        let bad = json!({"version":2, "telex":"telex.aes=2\n\npath=$.a\npath=$.b\n"});
+        let cr = json!({"version":2, "telex":"telex.aes=2\r"});
+        for op in ["parse", "canonicalize"] {
+            assert_eq!(
+                observe("telex", op, &bad),
+                Err(json!({"code":"TELEX_DUPLICATE_FIELD","line":4}))
+            );
+            assert_eq!(
+                observe("telex", op, &cr),
+                Err(json!({"code":"TELEX_BARE_CR","line":null}))
+            );
+        }
+        assert_eq!(
+            observe("telex", "diagnostics", &bad),
+            Err(json!({"code":"TELEX_DUPLICATE_FIELD"}))
+        );
+    }
+
+    #[test]
+    fn telex_reports_explicit_context_and_repeated_diagnostics() {
+        let f = json!({"nodes":"tagged", "telex":"telex.aes=2\nprofile=aes.partial.v1\n\npath=$.a\nkind=NodeLiteral\n\npath=$.b\nkind=NodeLiteral\n"});
+        let parsed = observe("telex", "parse", &f).expect("parsed");
+        assert_eq!(
+            parsed["stream"]["context"],
+            json!({"profile":"aes.partial.v1"})
+        );
+        assert_eq!(
+            observe("telex", "diagnostics", &f),
+            Ok(json!({
+                "valid":false,"profile":"aes.partial.v1","diagnostic_codes":["AES_INVALID_TAG","AES_INVALID_TAG"]
+            }))
+        );
+        let zero = json!({"telex":"telex.aes=2\n","limits":{"max_line_bytes":0}});
+        assert_eq!(
+            observe("telex", "canonicalize", &zero),
+            Err(json!({"code":"TELEX_LIMIT_EXCEEDED","line":1}))
+        );
+    }
 
     #[test]
     fn diagnostics_collect_independent_errors_with_multiplicity() {

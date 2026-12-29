@@ -123,24 +123,72 @@ pub fn validate(stream: &FilmStream, nodes: Nodes, limits: &TelexLimits) -> Resu
     Ok(())
 }
 
+/// Parse the Telex 2 wire syntax, retaining explicit context and canonicality.
+/// Use [`read_telex`] to require a semantically valid stream.
+pub fn parse_telex(text: &str, limits: &TelexLimits) -> Result<ParsedTelex, TelexSyntaxError> {
+    parse_version(text, limits, "2", "telex.aes=2")
+}
+
+/// Report record diagnostics after successful Telex 2 syntax decoding.
+pub fn validate_telex(
+    text: &str,
+    nodes: Nodes,
+    registered_fields: &[&str],
+    limits: &TelexLimits,
+) -> Result<ValidationResult, TelexSyntaxError> {
+    let doc = parse_telex(text, limits)?;
+    Ok(validate_records(
+        &doc.records,
+        &doc.profile,
+        doc.projection.as_deref(),
+        nodes,
+        registered_fields,
+        limits,
+    ))
+}
+
 pub fn read_telex(text: &str, nodes: Nodes, limits: &TelexLimits) -> Result<FilmStream, Error> {
-    let doc = parse_version(text, limits, "2", "telex.aes=2").map_err(Error::Telex)?;
-    let stream = FilmStream {
-        profile: doc.profile,
-        profile_explicit: doc.profile_explicit,
-        projection: doc.projection,
-        projection_explicit: doc.projection_explicit,
-        records: doc.records,
-    };
+    let stream = parse_telex(text, limits).map_err(Error::Telex)?.into();
     validate(&stream, nodes, limits)?;
     Ok(stream)
 }
+
+/// Canonicalize a Telex 2 document without changing explicit context or record
+/// order. Both the incoming syntax and the emitted text must fit the limits.
+pub fn canonicalize_telex(
+    text: &str,
+    nodes: Nodes,
+    registered_fields: &[&str],
+    limits: &TelexLimits,
+) -> Result<String, Error> {
+    let stream = FilmStream::from(parse_telex(text, limits).map_err(Error::Telex)?);
+    let result = validate_records(
+        &stream.records,
+        &stream.profile,
+        stream.projection.as_deref(),
+        nodes,
+        registered_fields,
+        limits,
+    );
+    if !result.valid {
+        if let Some(error) = result.diagnostics.iter().find_map(encode_limit_error) {
+            return Err(Error::Write(error));
+        }
+        return Err(Error::Aes(result.diagnostics));
+    }
+    encode_validated_telex(&stream, limits)
+}
+
 pub fn write_telex(
     stream: &FilmStream,
     nodes: Nodes,
     limits: &TelexLimits,
 ) -> Result<String, Error> {
     validate(stream, nodes, limits)?;
+    encode_validated_telex(stream, limits)
+}
+
+fn encode_validated_telex(stream: &FilmStream, limits: &TelexLimits) -> Result<String, Error> {
     encode_record_views_impl(
         &stream.records,
         stream.profile_explicit.then_some(stream.profile.as_str()),

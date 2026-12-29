@@ -212,3 +212,96 @@ fn event_partial_head_checks_value_before_position() {
     codes.sort_unstable();
     assert_eq!(codes, ["AES_INVALID_NODE_HEAD", "AES_MISSING_VALUE"]);
 }
+
+#[test]
+fn telex_two_syntax_and_record_validity_are_independent() {
+    let limits = TelexLimits::default();
+    let text = "telex.aes=2\n\npath=$.item\nkind=NodeLiteral\n";
+    let parsed = v2::parse_telex(text, &limits).expect("syntactically valid");
+    assert_eq!(parsed.version, "2");
+    assert!(parsed.canonical);
+    assert!(!parsed.profile_explicit);
+    let report = v2::validate_telex(text, Nodes::Tagged, &[], &limits).expect("tagged diagnostics");
+    assert!(!report.valid);
+    assert_eq!(report.diagnostics[0].code, "AES_INVALID_TAG");
+    assert_eq!(
+        v2::canonicalize_telex(text, Nodes::Tagged, &[], &limits)
+            .expect_err("missing tag")
+            .code(),
+        "AES_INVALID_TAG"
+    );
+    // The separately selected indexed mapping permits a zero-head node.
+    assert_eq!(
+        v2::canonicalize_telex(text, Nodes::Indexed, &[], &limits).expect("zero-head indexed node"),
+        text
+    );
+    assert_eq!(
+        v2::parse_telex("telex.aes=1\n", &limits)
+            .expect_err("Telex 1 preamble")
+            .code,
+        "TELEX_INVALID_PREAMBLE"
+    );
+}
+
+#[test]
+fn telex_two_canonicalization_preserves_context_extensions_and_empty_prose() {
+    let limits = TelexLimits::default();
+    let text = "telex.aes=2\r\nprojection=aeon.document.v1\r\nprofile=aes.partial.v1\r\n\r\n\
+                kind=ProseLiteral\r\nheader=$.summary\r\nx.test=yes\r\nvalue=\r\n";
+    let expected = "telex.aes=2\nprofile=aes.partial.v1\nprojection=aeon.document.v1\n\n\
+                    header=$.summary\nkind=ProseLiteral\nvalue=\nx.test=yes\n";
+    assert!(
+        !v2::parse_telex(text, &limits)
+            .expect("CRLF syntax")
+            .canonical
+    );
+    assert_eq!(
+        v2::canonicalize_telex(text, Nodes::Tagged, &[], &limits)
+            .expect_err("unregistered extension")
+            .code(),
+        "AES_UNKNOWN_FIELD"
+    );
+    for input in [text, expected] {
+        assert_eq!(
+            v2::canonicalize_telex(input, Nodes::Tagged, &["x.test"], &limits)
+                .expect("registered extension"),
+            expected
+        );
+    }
+    assert!(
+        v2::parse_telex(expected, &limits)
+            .expect("canonical syntax")
+            .canonical
+    );
+}
+
+#[test]
+fn telex_two_canonicalization_checks_input_output_and_structural_limits() {
+    let text = "telex.aes=2";
+    let limits = TelexLimits {
+        max_input_bytes: text.len(),
+        ..Default::default()
+    };
+    assert!(v2::parse_telex(text, &limits).is_ok());
+    // The required final LF adds one byte.
+    let error = v2::canonicalize_telex(text, Nodes::Tagged, &[], &limits)
+        .expect_err("final LF exceeds input limit");
+    assert!(
+        matches!(error, v2::Error::Write(e) if e.counter == Some("max_input_bytes")
+        && e.observed == Some(text.len() + 1))
+    );
+
+    let limits = TelexLimits {
+        max_path_depth: 1,
+        ..Default::default()
+    };
+    let text = "telex.aes=2\nprofile=aes.partial.v1\n\npath=$.a.b\nkind=ListNode\n";
+    let report = v2::validate_telex(text, Nodes::Tagged, &[], &limits).expect("path diagnostics");
+    assert_eq!(report.diagnostics[0].code, "AES_LIMIT_EXCEEDED");
+    let error = v2::canonicalize_telex(text, Nodes::Tagged, &[], &limits)
+        .expect_err("path depth exceeds limit");
+    assert!(
+        matches!(error, v2::Error::Write(e) if e.code == "TELEX_LIMIT_EXCEEDED"
+        && e.counter == Some("max_path_depth"))
+    );
+}

@@ -56,6 +56,13 @@ limits. Its `ValidationResult` retains every diagnostic. The
 codes without removing duplicates. A completed diagnostic report can
 describe an invalid stream. Use `v2::Events::import` for validated import.
 
+Telex 2 exposes three operations for separate conformance checks.
+`v2::parse_telex` reports syntax, explicit context and canonical spelling.
+`v2::validate_telex` returns a diagnostic report for syntactically valid
+input. `v2::canonicalize_telex` validates the selected node mapping and
+registered fields before emitting text, enforcing both input and output
+limits. Use `v2::read_telex` when a validated stream is required.
+
 The default stream contains body events only. The optional
 `aeon.document.v1` projection adds flat `header` records in a disjoint address
 plane; it remains independent of the complete/partial AES profile selection.

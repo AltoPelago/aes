@@ -2242,6 +2242,19 @@ pub struct ParsedTelex {
     pub canonical: bool,
 }
 
+/// Move decoded records and their context without implying semantic validity.
+impl From<ParsedTelex> for film::FilmStream {
+    fn from(doc: ParsedTelex) -> Self {
+        Self {
+            profile: doc.profile,
+            profile_explicit: doc.profile_explicit,
+            projection: doc.projection,
+            projection_explicit: doc.projection_explicit,
+            records: doc.records,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TelexSyntaxError {
     pub code: &'static str,
@@ -2970,6 +2983,17 @@ fn encode_record_views_for_staging<R: RecordView>(
     encode_record_views_impl(records, profile, projection, limits, false, VERSION_LINE)
 }
 
+fn encode_limit_error(item: &Diagnostic) -> Option<TelexEncodeError> {
+    if item.code != "AES_LIMIT_EXCEEDED" {
+        return None;
+    }
+    Some(TelexEncodeError::limit(
+        item.counter?,
+        item.observed?,
+        item.limit?,
+    ))
+}
+
 fn encode_record_views_impl<R: RecordView>(
     records: &[R],
     profile: Option<&str>,
@@ -2998,12 +3022,8 @@ fn encode_record_views_impl<R: RecordView>(
             limits,
             header_cutover::HeaderMapping::Revised,
         );
-        if let Some((counter, observed, limit)) = validation.diagnostics.iter().find_map(|item| {
-            (item.code == "AES_LIMIT_EXCEEDED")
-                .then(|| Some((item.counter?, item.observed?, item.limit?)))
-                .flatten()
-        }) {
-            return Err(TelexEncodeError::limit(counter, observed, limit));
+        if let Some(error) = validation.diagnostics.iter().find_map(encode_limit_error) {
+            return Err(error);
         }
     }
 
