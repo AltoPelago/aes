@@ -46,28 +46,45 @@ use serde_json::{Map, Value, json};
 pub type Result<T> = std::result::Result<T, &'static str>;
 
 fn descriptor(row: &Value) -> Result<DatatypeDescriptor> {
-    let field = |k: &str| row[k].as_array().ok_or("AES_DATATYPE_COMPONENTS");
+    let field = |k: &str| row[k].as_array().ok_or("AES_INVALID_DATATYPE");
     let datatype = row["datatype"]
         .as_str()
-        .ok_or("AES_DATATYPE_COMPONENTS")?
+        .ok_or("AES_INVALID_DATATYPE")?
         .to_owned();
     let generics = field("generics")?
         .iter()
-        .map(|v| descriptor(v).map(GenericArgument::Datatype))
+        .map(|v| {
+            if v.get("datatype").is_some() && v.as_object().is_some_and(|obj| obj.len() == 3) {
+                descriptor(v).map(GenericArgument::Datatype)
+            } else if v["kind"] == "NumberLiteral" {
+                // Preserve historical numeric arguments for rejection by AES.
+                Ok(GenericArgument::NumberLiteral(
+                    v["value"]
+                        .as_str()
+                        .ok_or("AES_INVALID_DATATYPE")?
+                        .to_owned(),
+                ))
+            } else {
+                Err("AES_INVALID_DATATYPE")
+            }
+        })
         .collect::<Result<_>>()?;
     let clarifiers = field("clarifiers")?
         .iter()
         .map(|v| {
+            if v.as_object().is_none_or(|obj| obj.len() != 2) {
+                return Err("AES_INVALID_DATATYPE");
+            }
             let kind = match v["kind"].as_str() {
                 Some("StringLiteral") => ClarifierKind::StringLiteral,
                 Some("NumberLiteral") => ClarifierKind::NumberLiteral,
-                _ => return Err("AES_DATATYPE_COMPONENTS"),
+                _ => return Err("AES_INVALID_DATATYPE"),
             };
             Ok(DatatypeClarifier {
                 kind,
                 value: v["value"]
                     .as_str()
-                    .ok_or("AES_DATATYPE_COMPONENTS")?
+                    .ok_or("AES_INVALID_DATATYPE")?
                     .to_owned(),
             })
         })
@@ -78,45 +95,98 @@ fn descriptor(row: &Value) -> Result<DatatypeDescriptor> {
         clarifiers,
     })
 }
-pub fn from_json(stream: &Value) -> Result<FilmStream> {
-    let ctx = &stream["context"];
-    let records = stream["events"]
-        .as_array()
-        .ok_or("AES_INVALID_EVENT")?
+
+// A malformed descriptor has no native representation. During diagnostic
+// collection keep the other fields so ancestry and independent errors survive.
+pub fn record_from_json(row: &Value, errors: &mut Vec<&'static str>) -> Result<TelexRecord> {
+    let obj = row.as_object().ok_or("AES_INVALID_EVENT")?;
+    let mut fields = obj
         .iter()
-        .map(|row| {
-            let fields = row
-                .as_object()
-                .ok_or("AES_INVALID_EVENT")?
-                .iter()
-                .filter(|(k, _)| !matches!(k.as_str(), "generics" | "clarifiers"))
-                .map(|(k, v)| {
-                    Ok((
-                        k.clone(),
-                        v.as_str().ok_or("AES_INVALID_PAYLOAD")?.to_owned(),
-                    ))
-                })
-                .collect::<Result<_>>()?;
-            if ["datatype", "generics", "clarifiers"]
-                .iter()
-                .any(|k| row.get(*k).is_some())
-            {
-                Ok(TelexRecord::with_datatype(fields, descriptor(row)?))
-            } else {
-                Ok(TelexRecord::new(fields))
+        .filter(|(k, _)| !matches!(k.as_str(), "generics" | "clarifiers"))
+        .filter_map(|(k, v)| match v.as_str() {
+            Some(value) => Some((k.clone(), value.to_owned())),
+            None => {
+                errors.push("AES_INVALID_PAYLOAD");
+                // Preserve presence where it independently controls field
+                // admission. A dual address must never enter either index.
+                // These empty slots are diagnostic-only and cannot be emitted.
+                let presence_only = match k.as_str() {
+                    "value" => matches!(
+                        row["kind"].as_str(),
+                        Some("ObjectNode" | "ListNode" | "TupleLiteral" | "NodeLiteral")
+                    ),
+                    "kind" | "datatype" | "identity" | "origin" => false,
+                    _ => true, // address, span, tag or extension
+                };
+                presence_only.then(|| (k.clone(), String::new()))
             }
         })
-        .collect::<Result<_>>()?;
+        .collect::<Vec<_>>();
+    let components = ["datatype", "generics", "clarifiers"]
+        .iter()
+        .filter(|key| obj.contains_key(**key))
+        .count();
+    match components {
+        0 => return Ok(TelexRecord::new(fields)),
+        3 => match descriptor(row) {
+            Ok(desc) => return Ok(TelexRecord::with_datatype(fields, desc)),
+            Err(code) => errors.push(code),
+        },
+        _ => errors.push("AES_DATATYPE_COMPONENTS"),
+    }
+    fields.retain(|(name, _)| name != "datatype");
+    Ok(TelexRecord::new(fields))
+}
+
+// Diagnostic callers may still validate the representable fields. Never
+// emit the partial stream when conversion reported any errors.
+pub fn collect_stream(
+    stream: &Value,
+    max_events: usize,
+    errors: &mut Vec<&'static str>,
+) -> Result<FilmStream> {
+    let ctx = &stream["context"];
+    let context = |name: &str| {
+        ctx.get(name)
+            .map(|value| {
+                value
+                    .as_str()
+                    .filter(|v| !v.is_empty())
+                    .ok_or("FILM_INVALID_CONTEXT")
+            })
+            .transpose()
+    };
+    let profile = context("profile")?;
+    let projection = context("projection")?;
+    let rows = stream["events"].as_array().ok_or("AES_INVALID_EVENT")?;
+    let mut records = Vec::new();
+    if rows.len() > max_events {
+        errors.push("AES_LIMIT_EXCEEDED");
+    } else {
+        records.reserve(rows.len());
+        for row in rows {
+            match record_from_json(row, errors) {
+                Ok(record) => records.push(record),
+                Err(code) => errors.push(code),
+            }
+        }
+    }
     Ok(FilmStream {
-        profile: ctx["profile"]
-            .as_str()
-            .unwrap_or(COMPLETE_AES_PROFILE)
-            .to_owned(),
-        profile_explicit: ctx.get("profile").is_some(),
-        projection: ctx["projection"].as_str().map(str::to_owned),
-        projection_explicit: ctx.get("projection").is_some(),
+        profile: profile.unwrap_or(COMPLETE_AES_PROFILE).to_owned(),
+        profile_explicit: profile.is_some(),
+        projection: projection.map(str::to_owned),
+        projection_explicit: projection.is_some(),
         records,
     })
+}
+
+pub fn from_json(stream: &Value) -> Result<FilmStream> {
+    let mut errors = Vec::new();
+    let stream = collect_stream(stream, usize::MAX, &mut errors)?;
+    match errors.first() {
+        Some(&code) => Err(code),
+        None => Ok(stream),
+    }
 }
 pub fn to_json(stream: &FilmStream) -> Value {
     let mut context = json!({});

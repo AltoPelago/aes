@@ -2242,6 +2242,19 @@ pub struct ParsedTelex {
     pub canonical: bool,
 }
 
+/// Move decoded records and their context without implying semantic validity.
+impl From<ParsedTelex> for film::FilmStream {
+    fn from(doc: ParsedTelex) -> Self {
+        Self {
+            profile: doc.profile,
+            profile_explicit: doc.profile_explicit,
+            projection: doc.projection,
+            projection_explicit: doc.projection_explicit,
+            records: doc.records,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TelexSyntaxError {
     pub code: &'static str,
@@ -2970,6 +2983,17 @@ fn encode_record_views_for_staging<R: RecordView>(
     encode_record_views_impl(records, profile, projection, limits, false, VERSION_LINE)
 }
 
+fn encode_limit_error(item: &Diagnostic) -> Option<TelexEncodeError> {
+    if item.code != "AES_LIMIT_EXCEEDED" {
+        return None;
+    }
+    Some(TelexEncodeError::limit(
+        item.counter?,
+        item.observed?,
+        item.limit?,
+    ))
+}
+
 fn encode_record_views_impl<R: RecordView>(
     records: &[R],
     profile: Option<&str>,
@@ -2998,12 +3022,8 @@ fn encode_record_views_impl<R: RecordView>(
             limits,
             header_cutover::HeaderMapping::Revised,
         );
-        if let Some((counter, observed, limit)) = validation.diagnostics.iter().find_map(|item| {
-            (item.code == "AES_LIMIT_EXCEEDED")
-                .then(|| Some((item.counter?, item.observed?, item.limit?)))
-                .flatten()
-        }) {
-            return Err(TelexEncodeError::limit(counter, observed, limit));
+        if let Some(error) = validation.diagnostics.iter().find_map(encode_limit_error) {
+            return Err(error);
         }
     }
 
@@ -3435,6 +3455,16 @@ fn prepare_event_candidates_into<R: RecordView>(
         // though both physical decoders reject duplicate names.
         let mut names = HashSet::new();
         event.visit_fields(&mut |field, _| {
+            if nodes.is_some() && matches!(field, "generics" | "clarifiers") {
+                diagnostics.push(
+                    Diagnostic::new(
+                        "AES_DATATYPE_COMPONENTS",
+                        "Datatype components must be structured",
+                    )
+                    .at_record(index, address)
+                    .with_field(field),
+                );
+            }
             if nodes.is_some() && !names.insert(field) {
                 diagnostics.push(
                     Diagnostic::new("AES_INVALID_EVENT", "Duplicate event field")
@@ -3536,6 +3566,7 @@ fn prepare_event_candidates_into<R: RecordView>(
                     }),
                 index,
                 address_field,
+                nodes.is_some(),
                 limits,
                 diagnostics,
             );
@@ -3552,6 +3583,19 @@ fn prepare_event_candidates_into<R: RecordView>(
                     .at_record(index, address)
                     .with_field(field),
             );
+            // The root is a parsed address with no member segment. Unlike
+            // malformed paths it also fails complete body ancestry. It must
+            // never enter the index as a record that could own children.
+            if nodes.is_some()
+                && profile == COMPLETE_AES_PROFILE
+                && address_field == Some(AddressField::Path)
+                && address == Some("$")
+            {
+                diagnostics.push(
+                    Diagnostic::new("AES_MISSING_PARENT", "The root has no parent event")
+                        .at_record(index, address),
+                );
+            }
         }
         match address_field {
             Some(AddressField::Header) => {
@@ -3639,9 +3683,14 @@ fn prepare_event_candidates_into<R: RecordView>(
                             .as_ref()
                             .map(|details| details as &dyn PathDetailsView)
                     });
-                // The terminal selector is local, even without partial-stream ancestry.
+                // A partial body checks the local selector only for a supplied
+                // head value. Complete planes also check structural placement.
+                let partial_body =
+                    profile == PARTIAL_AES_PROFILE && address_field == Some(AddressField::Path);
                 if indexed
                     && kind == Some("NodeHead")
+                    && partial_body
+                    && event.contains("value")
                     && details.is_some_and(|path| {
                         path.last().map(|segment| segment.kind) != Some(Segment::Index)
                     })
@@ -3651,7 +3700,8 @@ fn prepare_event_candidates_into<R: RecordView>(
                             .at_record(index, address),
                     );
                 }
-                let reference = validate_event_value(event, index, limits, diagnostics);
+                let reference =
+                    validate_event_value(event, index, nodes.is_some(), limits, diagnostics);
                 if indexed && kind == Some("NodeLiteral") {
                     if event.get("tag").is_some() {
                         diagnostics.push(
@@ -3865,6 +3915,7 @@ fn validate_node_tag<R: RecordView>(
 fn validate_event_value<'a, R: RecordView>(
     event: &'a R,
     index: usize,
+    compact_paths: bool,
     limits: &TelexLimits,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<&'a str> {
@@ -3997,6 +4048,7 @@ fn validate_event_value<'a, R: RecordView>(
                     .map(|details| details as &dyn PathDetailsView),
                 index,
                 Some(AddressField::Path),
+                compact_paths,
                 limits,
                 diagnostics,
             );
@@ -4094,6 +4146,7 @@ fn validate_path_limits(
     details: Option<&dyn PathDetailsView>,
     index: usize,
     address_field: Option<AddressField>,
+    compact_paths: bool,
     limits: &TelexLimits,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -4135,6 +4188,10 @@ fn validate_path_limits(
             );
         }
         if details.max_member_codepoints() > limits.max_key_segment_codepoints {
+            // Repeating the complete address per failing segment makes
+            // rejection quadratic. In v2 retain it on the first occurrence,
+            // with record, field and counter evidence on every occurrence.
+            let mut diagnostic_path = Some(path);
             details.visit_segments(&mut |segment| {
                 if let Some(observed) = segment.member_codepoints
                     && observed > limits.max_key_segment_codepoints
@@ -4145,9 +4202,12 @@ fn validate_path_limits(
                             observed,
                             limits.max_key_segment_codepoints,
                         )
-                        .at_record(index, Some(path))
+                        .at_record(index, diagnostic_path)
                         .with_field(field),
                     );
+                    if compact_paths {
+                        diagnostic_path = None;
+                    }
                 }
             });
         }
@@ -4737,10 +4797,13 @@ fn validate_complete_stream<R: RecordView>(
         };
         let path = candidate_address(records, candidate);
         let head = indexed_nodes && records[candidate.index].get("kind") == Some("NodeHead");
-        if head && details.last().map(|segment| segment.kind) != Some(Segment::Index) {
-            continue; // Already diagnosed during local validation.
-        }
         if details.len() == 1 {
+            if head {
+                diagnostics.push(
+                    Diagnostic::new("AES_INVALID_NODE_HEAD", "A head requires a node parent")
+                        .at_record(candidate.index, path),
+                );
+            }
             if details.first().map(|segment| segment.kind) != Some(Segment::Member) {
                 diagnostics.push(
                     Diagnostic::new(
@@ -4781,9 +4844,9 @@ fn validate_complete_stream<R: RecordView>(
             continue;
         };
         let parent_kind = records[parent.index].get("kind");
+        // Complete planes resolve the parent before testing head placement.
         if indexed_nodes
-            && segment == Segment::Index
-            && (parent_kind == Some("NodeLiteral")) != head
+            && (segment == Segment::Index && parent_kind == Some("NodeLiteral")) != head
         {
             diagnostics.push(
                 Diagnostic::new(

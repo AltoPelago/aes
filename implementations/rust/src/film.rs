@@ -518,6 +518,32 @@ fn encode_film_with_mapping_and_limits(
             Some(record_index),
             "record",
         )?;
+        // The sizing plan stays live while each record's extensions are sorted.
+        let sorting_bytes = extension_fields(record)
+            .count()
+            .checked_mul(std::mem::size_of::<&(String, String)>())
+            .ok_or_else(|| {
+                film_error(
+                    "FILM_ENCODE_ERROR",
+                    encoded_size,
+                    Some(record_index),
+                    "extension-order",
+                    "Extension order exceeds the platform size domain",
+                )
+            })?;
+        enforce_limit(
+            "max_buffered_bytes",
+            checked_encoded_size(
+                sizing_plan_bytes,
+                sorting_bytes,
+                Some(record_index),
+                "extension-order",
+            )?,
+            film_limits.max_buffered_bytes,
+            encoded_size,
+            Some(record_index),
+            "extension-order",
+        )?;
         let payload_length = usize_to_u64(payload_size, encoded_size, record_index)?;
         let framed_size = checked_encoded_size(
             uleb_width(payload_length),
@@ -1069,6 +1095,13 @@ fn encoded_descriptor_size(
     )
 }
 
+fn extension_fields(record: &TelexRecord) -> impl Iterator<Item = &(String, String)> {
+    record
+        .fields()
+        .iter()
+        .filter(|(name, _)| !is_core_field(name))
+}
+
 fn encoded_record_size(
     record: &TelexRecord,
     record_index: usize,
@@ -1076,7 +1109,11 @@ fn encoded_record_size(
     aes_limits: &TelexLimits,
     layout: FilmLayout,
 ) -> Result<usize, FilmError> {
-    reject_duplicate_fields(record, record_index)?;
+    // Version 2 already checked every field in the AES validation pass.
+    // Older layouts still require the physical check, once during sizing.
+    if !matches!(layout, FilmLayout::Version2(_)) {
+        reject_duplicate_fields(record, record_index)?;
+    }
     let address = match (record.get("path"), record.get("header")) {
         (Some(path), None) => path,
         (None, Some(header)) => header,
@@ -1158,11 +1195,7 @@ fn encoded_record_size(
         size = checked_encoded_size(size, uleb_width(end), Some(record_index), "record")?;
     }
 
-    for (name, value) in record
-        .fields()
-        .iter()
-        .filter(|(name, _)| !is_core_field(name))
-    {
+    for (name, value) in extension_fields(record) {
         if !valid_extension_name(name) {
             return Err(film_error(
                 "FILM_ENCODE_ERROR",
@@ -1196,7 +1229,6 @@ fn encode_record_into(
     aes_limits: &TelexLimits,
     layout: FilmLayout,
 ) -> Result<(), FilmError> {
-    reject_duplicate_fields(record, record_index)?;
     let (address_name, address) = match (record.get("path"), record.get("header")) {
         (Some(path), None) => ("path", path),
         (None, Some(header)) => ("header", header),
@@ -1284,22 +1316,25 @@ fn encode_record_into(
         push_uleb(output, end);
     }
 
-    let mut extensions = record
-        .fields()
-        .iter()
-        .filter(|(name, _)| !is_core_field(name))
-        .collect::<Vec<_>>();
-    extensions.sort_by(|left, right| left.0.cmp(&right.0));
-    for (name, value) in extensions {
-        if !valid_extension_name(name) {
-            return Err(film_error(
+    // Reserve exactly the preflighted reference count. Unique names make
+    // in-place unstable sorting sufficient for canonical byte order.
+    let mut extensions = Vec::new();
+    extensions
+        .try_reserve_exact(extension_fields(record).count())
+        .map_err(|_| {
+            film_error(
                 "FILM_ENCODE_ERROR",
-                0,
+                output.len(),
                 Some(record_index),
-                "extension-name",
-                format!("Invalid Film extension name: {name}"),
-            ));
-        }
+                "extension-order",
+                "Cannot allocate extension order",
+            )
+        })?;
+    for field in extension_fields(record) {
+        extensions.push(field);
+    }
+    extensions.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    for (name, value) in extensions {
         push_string(
             output,
             name,
@@ -1734,10 +1769,11 @@ fn is_core_field(name: &str) -> bool {
 }
 
 fn valid_extension_name(name: &str) -> bool {
-    let segments = name.split('.').collect::<Vec<_>>();
-    segments.len() >= 3
-        && segments[0] == "x"
-        && segments[1..].iter().all(|segment| {
+    let Some(suffix) = name.strip_prefix("x.") else {
+        return false;
+    };
+    suffix.contains('.')
+        && suffix.split('.').all(|segment| {
             let mut bytes = segment.bytes();
             bytes.next().is_some_and(|byte| byte.is_ascii_lowercase())
                 && bytes
