@@ -51,13 +51,13 @@
       ]
     },
     {
-      "id": "film-depth-002-leaf-generic-zero",
+      "id": "film-depth-002-leaf-generic-one",
       "description": "A leaf generic argument does not consume a logical depth level",
       "operation": "decode",
       "input": {
         "film_hex": "4f5f5fff010018020203242e610f046c69737401000603696e740000000130",
         "limits": {
-          "max_generic_depth": 0
+          "max_generic_depth": 1
         }
       },
       "expected": {
@@ -93,13 +93,13 @@
       ]
     },
     {
-      "id": "film-depth-003-leaf-clarifier-zero",
+      "id": "film-depth-003-leaf-clarifier-one",
       "description": "Exact numeric clarifiers on a leaf do not consume generic depth",
       "operation": "decode",
       "input": {
         "film_hex": "4f5f5fff01002d020203242e6124046c69737401001b06637573746f6d0001021039303037313939323534373430393933000130",
         "limits": {
-          "max_generic_depth": 0
+          "max_generic_depth": 1
         }
       },
       "expected": {
@@ -181,13 +181,13 @@
       ]
     },
     {
-      "id": "film-depth-005-sibling-leaves-zero",
+      "id": "film-depth-005-sibling-leaves-one",
       "description": "Sibling leaf descriptors do not sum to a generic depth",
       "operation": "decode",
       "input": {
         "film_hex": "4f5f5fff010027020203242e611e057475706c6502000603696e740000000c06637573746f6d0001010178000130",
         "limits": {
-          "max_generic_depth": 0,
+          "max_generic_depth": 1,
           "max_generic_arguments": 2
         }
       },
@@ -234,13 +234,13 @@
       ]
     },
     {
-      "id": "film-depth-006-nested-at-one",
-      "description": "A generic-bearing child fits logical depth one",
+      "id": "film-depth-006-nested-at-two",
+      "description": "A generic-bearing child fits logical depth two",
       "operation": "decode",
       "input": {
         "film_hex": "4f5f5fff010021020203242e6118046c69737401000f046c69737401000603696e74000000000130",
         "limits": {
-          "max_generic_depth": 1
+          "max_generic_depth": 2
         }
       },
       "expected": {
@@ -282,13 +282,13 @@
       ]
     },
     {
-      "id": "film-depth-007-nested-over-zero",
-      "description": "A generic-bearing child exceeds logical depth zero",
+      "id": "film-depth-007-nested-over-one",
+      "description": "A generic-bearing child exceeds logical depth one",
       "operation": "decode",
       "input": {
         "film_hex": "4f5f5fff010021020203242e6118046c69737401000f046c69737401000603696e74000000000130",
         "limits": {
-          "max_generic_depth": 0
+          "max_generic_depth": 1
         }
       },
       "expected": {
@@ -308,13 +308,13 @@
       ]
     },
     {
-      "id": "film-depth-008-deep-at-two",
-      "description": "Two nested generic-bearing levels fit logical depth two",
+      "id": "film-depth-008-deep-at-three",
+      "description": "Three argument lists fit logical depth three",
       "operation": "decode",
       "input": {
         "film_hex": "4f5f5fff01002a020203242e6121046c697374010018046c69737401000f046c69737401000603696e7400000000000130",
         "limits": {
-          "max_generic_depth": 2
+          "max_generic_depth": 3
         }
       },
       "expected": {
@@ -362,13 +362,13 @@
       ]
     },
     {
-      "id": "film-depth-009-deep-over-one",
-      "description": "Logical depth two exceeds maximum one",
+      "id": "film-depth-009-deep-over-two",
+      "description": "Logical depth three exceeds maximum two",
       "operation": "decode",
       "input": {
         "film_hex": "4f5f5fff01002a020203242e6121046c697374010018046c69737401000f046c69737401000603696e7400000000000130",
         "limits": {
-          "max_generic_depth": 1
+          "max_generic_depth": 2
         }
       },
       "expected": {
@@ -388,13 +388,13 @@
       ]
     },
     {
-      "id": "film-depth-010-branch-max-one",
+      "id": "film-depth-010-branch-max-two",
       "description": "Branch depth is the maximum rather than the sum",
       "operation": "decode",
       "input": {
         "film_hex": "4f5f5fff010039020203242e6130057475706c6502000f046c69737401000603696e740000000015046c69737401000c06637573746f6d000102013300000130",
         "limits": {
-          "max_generic_depth": 1,
+          "max_generic_depth": 2,
           "max_generic_arguments": 2
         }
       },
@@ -453,13 +453,13 @@
       ]
     },
     {
-      "id": "film-depth-011-branch-over-zero",
+      "id": "film-depth-011-branch-over-one",
       "description": "An over-limit branch cannot hide behind a shallower sibling",
       "operation": "decode",
       "input": {
         "film_hex": "4f5f5fff010039020203242e6130057475706c6502000f046c69737401000603696e740000000015046c69737401000c06637573746f6d000102013300000130",
         "limits": {
-          "max_generic_depth": 0,
+          "max_generic_depth": 1,
           "max_generic_arguments": 2
         }
       },
@@ -480,13 +480,13 @@
       ]
     },
     {
-      "id": "film-depth-012-deeper-at-three",
-      "description": "Explicit depth three accepts four physical generic frames",
+      "id": "film-depth-012-deeper-at-four",
+      "description": "Explicit depth four accepts four generic levels",
       "operation": "decode",
       "input": {
         "film_hex": "4f5f5fff010033020203242e612a046c697374010021046c697374010018046c69737401000f046c69737401000603696e740000000000000130",
         "limits": {
-          "max_generic_depth": 3
+          "max_generic_depth": 4
         }
       },
       "expected": {
@@ -540,13 +540,13 @@
       ]
     },
     {
-      "id": "film-depth-013-deeper-over-two",
+      "id": "film-depth-013-deeper-over-three",
       "description": "A higher selected maximum remains inclusive",
       "operation": "decode",
       "input": {
         "film_hex": "4f5f5fff010033020203242e612a046c697374010021046c697374010018046c69737401000f046c69737401000603696e740000000000000130",
         "limits": {
-          "max_generic_depth": 2
+          "max_generic_depth": 3
         }
       },
       "expected": {
@@ -572,7 +572,7 @@
       "input": {
         "film_hex": "4f5f5fff010018020203242e610f046c69737401000603696e740000000130",
         "limits": {
-          "max_generic_depth": 0,
+          "max_generic_depth": 1,
           "max_datatype_components": 2
         }
       },
@@ -610,12 +610,12 @@
     },
     {
       "id": "film-depth-015-components-over-limit",
-      "description": "Depth-zero acceptance does not bypass datatype components",
+      "description": "Depth-one acceptance does not bypass datatype components",
       "operation": "decode",
       "input": {
         "film_hex": "4f5f5fff010018020203242e610f046c69737401000603696e740000000130",
         "limits": {
-          "max_generic_depth": 0,
+          "max_generic_depth": 1,
           "max_datatype_components": 1
         }
       },
@@ -642,7 +642,7 @@
       "input": {
         "film_hex": "4f5f5fff01002d020203242e6124046c69737401001b06637573746f6d0001021039303037313939323534373430393933000130",
         "limits": {
-          "max_generic_depth": 0,
+          "max_generic_depth": 1,
           "max_clarifier_values": 1,
           "max_datatype_components": 3
         }
@@ -686,12 +686,12 @@
     },
     {
       "id": "film-depth-017-clarifier-over-limit",
-      "description": "Depth-zero leaf clarifiers still obey the clarifier limit",
+      "description": "Leaf clarifiers still obey the clarifier limit",
       "operation": "decode",
       "input": {
         "film_hex": "4f5f5fff01002d020203242e6124046c69737401001b06637573746f6d0001021039303037313939323534373430393933000130",
         "limits": {
-          "max_generic_depth": 0,
+          "max_generic_depth": 1,
           "max_clarifier_values": 0
         }
       },
@@ -718,7 +718,7 @@
       "input": {
         "film_hex": "4f5f5fff01002d020203242e6124046c69737401001b06637573746f6d0001021039303037313939323534373430393933000130",
         "limits": {
-          "max_generic_depth": 0,
+          "max_generic_depth": 1,
           "max_datatype_components": 2
         }
       },
@@ -745,7 +745,7 @@
       "input": {
         "film_hex": "4f5f5fff010027020203242e611e057475706c6502000603696e740000000c06637573746f6d0001010178000130",
         "limits": {
-          "max_generic_depth": 0,
+          "max_generic_depth": 1,
           "max_generic_arguments": 1
         }
       },
@@ -767,12 +767,12 @@
     },
     {
       "id": "film-depth-020-field-bytes-over-limit",
-      "description": "Logical depth zero does not bypass Film field byte limits",
+      "description": "Logical depth one does not bypass Film field byte limits",
       "operation": "decode",
       "input": {
         "film_hex": "4f5f5fff010018020203242e610f046c69737401000603696e740000000130",
         "limits": {
-          "max_generic_depth": 0,
+          "max_generic_depth": 1,
           "max_field_bytes": 0
         }
       },
@@ -841,7 +841,7 @@
       "input": {
         "film_hex": "4f5f5fff010015020203242e610c06637573746f6d01020131000130",
         "limits": {
-          "max_generic_depth": 0
+          "max_generic_depth": 1
         }
       },
       "expected": {
@@ -868,7 +868,7 @@
       "input": {
         "film_hex": "4f5f5fff010018020203242e610f046c697374010006046c69737401000130",
         "limits": {
-          "max_generic_depth": 0
+          "max_generic_depth": 1
         }
       },
       "expected": {
@@ -895,7 +895,7 @@
       "input": {
         "film_hex": "4f5f5fff010018020203242e610f046c697374010006046c69737401000130",
         "limits": {
-          "max_generic_depth": 1
+          "max_generic_depth": 2
         }
       },
       "expected": {
@@ -913,7 +913,7 @@
     },
     {
       "id": "film-depth-026-superseded-optional-record",
-      "description": "The superseded full optional-field record fits logical depth zero without discarding metadata or clarifiers",
+      "description": "The superseded full optional-field record fits logical depth one without discarding metadata or clarifiers",
       "operation": "decode",
       "input": {
         "film_hex": "4f5f5fff01010e6165732e7061727469616c2e7631761e020a242e6974656d735b305d24046c69737402000603696e740000000c06637573746f6d00010201330201012e020231300962696e64696e672d300234320123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0a140e782e6578616d706c652e6e6f746505636166c3a9",
@@ -921,7 +921,7 @@
           "x.example.note"
         ],
         "limits": {
-          "max_generic_depth": 0,
+          "max_generic_depth": 1,
           "max_generic_arguments": 2,
           "max_clarifier_values": 2
         }
@@ -938,8 +938,8 @@
       ]
     },
     {
-      "id": "film-depth-encode-001-leaf-zero",
-      "description": "Encoding agrees with logical AES on a depth-zero leaf argument",
+      "id": "film-depth-encode-001-leaf-one",
+      "description": "Encoding agrees with logical AES on a single generic level",
       "operation": "encode",
       "input": {
         "stream": {
@@ -965,7 +965,7 @@
           ]
         },
         "limits": {
-          "max_generic_depth": 0
+          "max_generic_depth": 1
         }
       },
       "expected": {
@@ -980,8 +980,8 @@
       ]
     },
     {
-      "id": "film-depth-encode-002-clarifier-zero",
-      "description": "Encoding preserves exact leaf clarifiers at depth zero",
+      "id": "film-depth-encode-002-clarifier-one",
+      "description": "Encoding preserves exact leaf clarifiers at depth one",
       "operation": "encode",
       "input": {
         "stream": {
@@ -1012,7 +1012,7 @@
           ]
         },
         "limits": {
-          "max_generic_depth": 0
+          "max_generic_depth": 1
         }
       },
       "expected": {
@@ -1027,7 +1027,7 @@
       ]
     },
     {
-      "id": "film-depth-encode-003-siblings-zero",
+      "id": "film-depth-encode-003-siblings-one",
       "description": "Encoding does not sum sibling depths",
       "operation": "encode",
       "input": {
@@ -1064,7 +1064,7 @@
           ]
         },
         "limits": {
-          "max_generic_depth": 0,
+          "max_generic_depth": 1,
           "max_generic_arguments": 2
         }
       },
@@ -1080,8 +1080,8 @@
       ]
     },
     {
-      "id": "film-depth-encode-004-nested-one",
-      "description": "Encoding accepts nested generic-bearing depth at one",
+      "id": "film-depth-encode-004-nested-two",
+      "description": "Encoding accepts nested generic-bearing depth at two",
       "operation": "encode",
       "input": {
         "stream": {
@@ -1113,7 +1113,7 @@
           ]
         },
         "limits": {
-          "max_generic_depth": 1
+          "max_generic_depth": 2
         }
       },
       "expected": {
@@ -1128,8 +1128,8 @@
       ]
     },
     {
-      "id": "film-depth-encode-005-deep-two",
-      "description": "Encoding accepts nested generic-bearing depth at two",
+      "id": "film-depth-encode-005-deep-three",
+      "description": "Encoding accepts nested generic-bearing depth at three",
       "operation": "encode",
       "input": {
         "stream": {
@@ -1167,7 +1167,7 @@
           ]
         },
         "limits": {
-          "max_generic_depth": 2
+          "max_generic_depth": 3
         }
       },
       "expected": {
@@ -1218,8 +1218,8 @@
       ]
     },
     {
-      "id": "film-depth-encode-007-over-zero",
-      "description": "Encoding rejects a generic-bearing level over maximum zero",
+      "id": "film-depth-encode-007-over-one",
+      "description": "Encoding rejects a generic-bearing level over maximum one",
       "operation": "encode",
       "input": {
         "stream": {
@@ -1251,7 +1251,7 @@
           ]
         },
         "limits": {
-          "max_generic_depth": 0
+          "max_generic_depth": 1
         }
       },
       "expected": {
@@ -1272,8 +1272,8 @@
       ]
     },
     {
-      "id": "film-depth-encode-008-over-two",
-      "description": "Encoding rejects a generic-bearing level over maximum two",
+      "id": "film-depth-encode-008-over-three",
+      "description": "Encoding rejects a generic-bearing level over maximum three",
       "operation": "encode",
       "input": {
         "stream": {
@@ -1317,7 +1317,7 @@
           ]
         },
         "limits": {
-          "max_generic_depth": 2
+          "max_generic_depth": 3
         }
       },
       "expected": {
@@ -1365,7 +1365,7 @@
           ]
         },
         "limits": {
-          "max_generic_depth": 0,
+          "max_generic_depth": 1,
           "max_datatype_components": 1
         }
       },
@@ -1388,7 +1388,7 @@
     },
     {
       "id": "film-depth-transcode-001-nested",
-      "description": "Default logical depth one survives Telex/Film conversion without a physical-frame off-by-one",
+      "description": "Two generic levels survive Telex/Film conversion at the default limit",
       "operation": "transcode",
       "input": {
         "telex": "telex.aes=1\n\npath=$.a\nkind=NumberLiteral\ndatatype=list<list<int>>\nvalue=0\n"
@@ -1407,7 +1407,7 @@
     },
     {
       "id": "film-depth-transcode-002-nested-clarifier",
-      "description": "Default logical depth one survives Telex/Film conversion without a physical-frame off-by-one",
+      "description": "Two generic levels survive Telex/Film conversion at the default limit",
       "operation": "transcode",
       "input": {
         "telex": "telex.aes=1\n\npath=$.a\nkind=NumberLiteral\ndatatype=list<list<custom[9007199254740993]>>\nvalue=0\n"

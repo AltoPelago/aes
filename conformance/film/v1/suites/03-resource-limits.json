@@ -170,13 +170,13 @@
     },
     {
       "id": "film-limit-013-generic-depth-at-limit",
-      "description": "One nested datatype generic may equal max_generic_depth one",
+      "description": "Two generic levels fit max_generic_depth two",
       "operation": "decode",
       "input": {
         "film_hex": "4f5f5fff01010e6165732e7061727469616c2e76316b1e020a242e6974656d735b305d19046c69737402000603696e7400000201330201012e020231300962696e64696e672d300234320123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0a140e782e6578616d706c652e6e6f746505636166c3a9",
         "registered_fields": ["x.example.note"],
         "limits": {
-          "max_generic_depth": 1,
+          "max_generic_depth": 2,
           "max_generic_arguments": 2,
           "max_clarifier_values": 2
         }
@@ -195,7 +195,7 @@
         "film_hex": "4f5f5fff01010e6165732e7061727469616c2e76316b1e020a242e6974656d735b305d19046c69737402000603696e7400000201330201012e020231300962696e64696e672d300234320123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0a140e782e6578616d706c652e6e6f746505636166c3a9",
         "registered_fields": ["x.example.note"],
         "limits": {
-          "max_generic_depth": 0,
+          "max_generic_depth": 1,
           "max_generic_arguments": 2,
           "max_clarifier_values": 2
         }

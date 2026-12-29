@@ -38,7 +38,7 @@ profile_claims = [
 
 structure = {
   max_attribute_depth = 1
-  max_generic_depth = 1
+  max_generic_depth = 2
   max_generic_arguments = 32
   max_clarifier_values = 1
   max_datatype_components = 64
@@ -127,8 +127,8 @@ values to the same counter.
 | `max_tuple_items` | direct item count in one tuple |
 | `max_path_characters` | canonical or reference path length in Unicode code points |
 
-The generic-depth convention remains: `list<int>` has depth `0`,
-`list<list<int>>` has depth `1`, and `list<list<list<int>>>` has depth `2`.
+A scalar has depth `0`, `list<int>` has depth `1`, `list<list<int>>` has
+depth `2`, and `list<list<list<int>>>` has depth `3`.
 Exhaustion always rejects explicitly and never truncates the represented
 structure.
 

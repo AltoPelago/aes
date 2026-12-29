@@ -767,8 +767,8 @@ class Reader {
     );
     // AES depth counts generic-bearing levels, not leaf descriptor frames.
     // Check before allocating/traversing this level's generic arguments.
-    if (genericCount > 0 && depth > aesLimits.maxGenericDepth) {
-      throw aesLimitError('max_generic_depth', depth, aesLimits.maxGenericDepth,
+    if (genericCount > 0 && depth + 1 > aesLimits.maxGenericDepth) {
+      throw aesLimitError('max_generic_depth', depth + 1, aesLimits.maxGenericDepth,
         descriptor.absolutePosition(), this.record, 'datatype');
     }
     ensureDatatypeComponentCapacity(

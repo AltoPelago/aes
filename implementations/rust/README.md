@@ -28,7 +28,7 @@ numeric-generic tag `02` can still appear in
 unvalidated physical views, but completed validation and validated writers
 reject it. `GenericArgument::NumberLiteral` and the structural descriptor
 renderer do not establish acceptance of a record. Film now uses shared AES
-logical generic depth, so `list<int>` fits a maximum of zero; leaf descriptor
+logical generic depth. The candidate counts `list<int>` as one level. Leaf descriptor
 frames and clarifiers add no generic-bearing level. Readers reject an
 over-limit generic-bearing level before allocating or traversing its arguments.
 The shared logical-depth behavior was introduced in provider version 0.3.1.

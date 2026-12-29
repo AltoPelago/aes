@@ -979,7 +979,7 @@ fn encoded_descriptor_body_size(
     aes_limits: &TelexLimits,
     record_index: usize,
 ) -> Result<usize, FilmError> {
-    if !descriptor.generics.is_empty() && depth > aes_limits.max_generic_depth {
+    if !descriptor.generics.is_empty() && depth + 1 > aes_limits.max_generic_depth {
         return Err(film_error(
             "FILM_ENCODE_ERROR",
             0,
@@ -2251,10 +2251,10 @@ impl<'a> Reader<'a> {
         )?;
         // Inspect the bounded name/count to distinguish a leaf, then reject
         // over-limit generic-bearing levels before allocation or descent.
-        if generic_count > 0 && depth > aes_limits.max_generic_depth {
+        if generic_count > 0 && depth + 1 > aes_limits.max_generic_depth {
             return Err(aes_limit_error(
                 "max_generic_depth",
-                depth,
+                depth + 1,
                 aes_limits.max_generic_depth,
                 descriptor.absolute_position(),
                 self.record,

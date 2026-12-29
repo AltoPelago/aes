@@ -87,6 +87,8 @@ producer fixtures. AES events 0.2 (48 vectors) and Telex 0.2 (61) accompany
 Film 0.4. These published snapshots require datatype descriptors as generics
 and retain exact numeric clarifiers. Film 0.4 uses the shared AES logical
 generic-depth measurement, under which `list<int>` fits a maximum of zero.
+The local candidate counts the first argument list as one level. Its default
+maximum is two. A maximum of zero permits only nongeneric descriptors.
 
 The manifest separates:
 
@@ -222,3 +224,26 @@ explicitly. In JavaScript pass `{ version: 2, nodes: 'indexed' }` or
 with the application binding. Never infer it from the first record. Use
 `TelexReader` or `IncrementalFilmDecoder` for split input. The existing
 version 1 APIs reject prose.
+
+## Header and prose snapshot candidates
+
+The JavaScript CTS adapter also accepts scoped parser, diagnostic, encoder,
+decoder and transcoding requests. Select these cases explicitly from a CTS
+checkout containing the candidate manifests, with `AEONITE_CTS_ROOT` pointing
+to its `cts` directory and `AEONITE_SPECS_ROOT` to specifications at
+`5fa2e306fa45fde2903959b3016f961730855a4b`.
+
+```sh
+python3 -B "$AEONITE_CTS_ROOT/../runners/run_downstream.py" --lane events --snapshot aes-events-cts-v1-snapshot-0.3 --specs-root "$AEONITE_SPECS_ROOT" --sut node scripts/header-prose-cts.mjs
+python3 -B "$AEONITE_CTS_ROOT/../runners/run_downstream.py" --lane telex --snapshot telex-cts-v1-snapshot-0.3 --specs-root "$AEONITE_SPECS_ROOT" --sut node scripts/header-prose-cts.mjs
+python3 -B "$AEONITE_CTS_ROOT/../runners/run_downstream.py" --lane film --snapshot film-cts-v1-snapshot-0.5 --specs-root "$AEONITE_SPECS_ROOT" --sut node scripts/header-prose-cts.mjs
+```
+
+The `diagnostics` operation reports successful observation separately from
+the event stream's validity. It retains the effective profile and sorted
+diagnostic codes, including repeats. Telex parser cases check canonical
+spelling and explicit context. Film observations distinguish physical errors
+from AES validation, with offsets and components where selected. These
+candidate commands leave the existing claim sets unchanged. The Rust adapter
+supports the earlier operations and tagged round trips. Its full candidate
+coverage remains open.
