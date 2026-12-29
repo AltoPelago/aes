@@ -103,13 +103,14 @@ pub fn record_from_json(row: &Value, errors: &mut Vec<&'static str>) -> Result<T
     let mut fields = obj
         .iter()
         .filter(|(k, _)| !matches!(k.as_str(), "generics" | "clarifiers"))
-        .map(|(k, v)| {
-            Ok((
-                k.clone(),
-                v.as_str().ok_or("AES_INVALID_PAYLOAD")?.to_owned(),
-            ))
+        .filter_map(|(k, v)| match v.as_str() {
+            Some(value) => Some((k.clone(), value.to_owned())),
+            None => {
+                errors.push("AES_INVALID_PAYLOAD");
+                None
+            }
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
     let components = ["datatype", "generics", "clarifiers"]
         .iter()
         .filter(|key| obj.contains_key(**key))
@@ -126,31 +127,55 @@ pub fn record_from_json(row: &Value, errors: &mut Vec<&'static str>) -> Result<T
     Ok(TelexRecord::new(fields))
 }
 
-pub fn from_json(stream: &Value) -> Result<FilmStream> {
+// Diagnostic callers may still validate the representable fields. Never
+// emit the partial stream when conversion reported any errors.
+pub fn collect_stream(
+    stream: &Value,
+    max_events: usize,
+    errors: &mut Vec<&'static str>,
+) -> Result<FilmStream> {
     let ctx = &stream["context"];
-    let records = stream["events"]
-        .as_array()
-        .ok_or("AES_INVALID_EVENT")?
-        .iter()
-        .map(|row| {
-            let mut errors = Vec::new();
-            let record = record_from_json(row, &mut errors)?;
-            match errors.first() {
-                Some(&code) => Err(code),
-                None => Ok(record),
+    let context = |name: &str| {
+        ctx.get(name)
+            .map(|value| {
+                value
+                    .as_str()
+                    .filter(|v| !v.is_empty())
+                    .ok_or("FILM_INVALID_CONTEXT")
+            })
+            .transpose()
+    };
+    let profile = context("profile")?;
+    let projection = context("projection")?;
+    let rows = stream["events"].as_array().ok_or("AES_INVALID_EVENT")?;
+    let mut records = Vec::new();
+    if rows.len() > max_events {
+        errors.push("AES_LIMIT_EXCEEDED");
+    } else {
+        records.reserve(rows.len());
+        for row in rows {
+            match record_from_json(row, errors) {
+                Ok(record) => records.push(record),
+                Err(code) => errors.push(code),
             }
-        })
-        .collect::<Result<_>>()?;
+        }
+    }
     Ok(FilmStream {
-        profile: ctx["profile"]
-            .as_str()
-            .unwrap_or(COMPLETE_AES_PROFILE)
-            .to_owned(),
-        profile_explicit: ctx.get("profile").is_some(),
-        projection: ctx["projection"].as_str().map(str::to_owned),
-        projection_explicit: ctx.get("projection").is_some(),
+        profile: profile.unwrap_or(COMPLETE_AES_PROFILE).to_owned(),
+        profile_explicit: profile.is_some(),
+        projection: projection.map(str::to_owned),
+        projection_explicit: projection.is_some(),
         records,
     })
+}
+
+pub fn from_json(stream: &Value) -> Result<FilmStream> {
+    let mut errors = Vec::new();
+    let stream = collect_stream(stream, usize::MAX, &mut errors)?;
+    match errors.first() {
+        Some(&code) => Err(code),
+        None => Ok(stream),
+    }
 }
 pub fn to_json(stream: &FilmStream) -> Value {
     let mut context = json!({});

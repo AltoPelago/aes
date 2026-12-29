@@ -116,35 +116,63 @@ fn carrier_limits(f: &Value, mut physical: Option<&mut film::FilmLimits>) -> Res
     Ok(limits)
 }
 
-fn event_diagnostics(f: &Value, nodes: Nodes) -> Result<Value> {
-    let stream = &f["stream"];
-    let context = &stream["context"];
-    let profile = match context.get("profile") {
-        None => COMPLETE_AES_PROFILE,
-        Some(value) => value.as_str().filter(|v| !v.is_empty()).ok_or("profile")?,
-    };
-    let projection = context
-        .get("projection")
-        .map(|value| value.as_str().filter(|v| !v.is_empty()).ok_or("projection"))
-        .transpose()?;
-    let limits = telex_limits(f)?;
-    let rows = stream["events"].as_array().ok_or("AES_INVALID_EVENT")?;
-    if rows.len() > limits.max_events {
-        return Ok(
-            json!({"valid":false,"profile":profile,"diagnostic_codes":["AES_LIMIT_EXCEEDED"]}),
-        );
-    }
-    let registered = registered_fields(f)?;
+fn event_diagnostics(f: &Value, nodes: Nodes, limits: &TelexLimits) -> Result<Value> {
     let mut codes = Vec::new();
-    let mut records = Vec::with_capacity(rows.len());
-    for row in rows {
-        match record_from_json(row, &mut codes) {
-            Ok(record) => records.push(record),
-            Err(code) => codes.push(code),
-        }
+    let input = &f["stream"];
+    let stream = collect_stream(input, limits.max_events, &mut codes)?;
+    Ok(portable_report(
+        input,
+        &stream,
+        codes,
+        nodes,
+        &registered_fields(f)?,
+        limits,
+    ))
+}
+
+fn portable_report(
+    input: &Value,
+    stream: &FilmStream,
+    codes: Vec<&'static str>,
+    nodes: Nodes,
+    registered: &[&str],
+    limits: &TelexLimits,
+) -> Value {
+    if codes == ["AES_LIMIT_EXCEEDED"] {
+        return json!({"valid":false,"profile":stream.profile,"diagnostic_codes":codes});
     }
-    let result = v2::validate_records(&records, profile, projection, nodes, &registered, &limits);
-    Ok(diagnostic_report(result, codes))
+    let mut result = v2::validate_records(
+        &stream.records,
+        &stream.profile,
+        stream.projection.as_deref(),
+        nodes,
+        registered,
+        limits,
+    );
+    if !codes.is_empty() {
+        // Conversion drops non-string scalars. They are malformed, not
+        // absent. Keep independent diagnostics and the parent relationship.
+        let rows: Vec<_> = input["events"]
+            .as_array()
+            .expect("checked events")
+            .iter()
+            .filter_map(Value::as_object)
+            .collect();
+        result.diagnostics.retain(|diagnostic| {
+            let Some(row) = diagnostic.record.and_then(|i| rows.get(i)) else {
+                return true;
+            };
+            match diagnostic.code {
+                "AES_MISSING_ADDRESS" => !row.contains_key("path") && !row.contains_key("header"),
+                "AES_MISSING_FIELD" => !row.contains_key("kind"),
+                "AES_MISSING_VALUE" => !row.contains_key("value"),
+                "AES_INVALID_TAG" => row.get("tag").is_none_or(Value::is_string),
+                "AES_SPAN_REQUIRES_ORIGIN" => !row.contains_key("origin"),
+                _ => true,
+            }
+        });
+    }
+    diagnostic_report(result, codes)
 }
 
 fn registered_fields(f: &Value) -> Result<Vec<&str>> {
@@ -201,17 +229,21 @@ fn telex_observation(op: &str, f: &Value) -> std::result::Result<Value, v2::Erro
     }
 }
 
-fn film_observation(op: &str, f: &Value) -> std::result::Result<Value, v2::Error> {
+fn film_observation(op: &str, f: &Value) -> std::result::Result<Value, Value> {
+    let error = |e| film_diagnostic(e, f["locate"] == true);
+    let input_error = |code| error(v2::Error::Input(code));
     if f.get("version").is_some_and(|v| v != 2) {
-        return Err(v2::Error::Input("FILM_INVALID_PREAMBLE"));
+        return Err(input_error("FILM_INVALID_PREAMBLE"));
     }
     let nodes = node_mapping(f);
-    let fields = registered_fields(f).map_err(v2::Error::Input)?;
+    let fields = registered_fields(f).map_err(input_error)?;
     let mut physical = film::FilmLimits::default();
-    let limits = carrier_limits(f, Some(&mut physical)).map_err(v2::Error::Input)?;
-    let decode = |wire: &[u8]| v2::read_film_with_fields(wire, nodes, &fields, &physical, &limits);
+    let limits = carrier_limits(f, Some(&mut physical)).map_err(input_error)?;
+    let decode = |wire: &[u8]| {
+        v2::read_film_with_fields(wire, nodes, &fields, &physical, &limits).map_err(error)
+    };
     let encode = |stream: &FilmStream| {
-        v2::write_film_with_fields(stream, nodes, &fields, &physical, &limits)
+        v2::write_film_with_fields(stream, nodes, &fields, &physical, &limits).map_err(error)
     };
     match op {
         "decode" | "reencode" => {
@@ -224,18 +256,28 @@ fn film_observation(op: &str, f: &Value) -> std::result::Result<Value, v2::Error
             Ok(result)
         }
         "encode" => {
-            let stream = from_json(&f["stream"]).map_err(v2::Error::Input)?;
+            let input = &f["stream"];
+            let mut codes = Vec::new();
+            let stream =
+                collect_stream(input, limits.max_events, &mut codes).map_err(input_error)?;
+            if !codes.is_empty() {
+                let report = portable_report(input, &stream, codes, nodes, &fields, &limits);
+                return Err(
+                    json!({"stage":"aes","code":"FILM_AES_INVALID","diagnostic_codes":report["diagnostic_codes"]}),
+                );
+            }
             Ok(json!({"bytes_hex":hex(&encode(&stream)?)}))
         }
         "transcode" => {
-            let text = f["telex"].as_str().ok_or(v2::Error::Input("telex"))?;
-            let parsed = v2::parse_telex(text, &limits).map_err(v2::Error::Telex)?;
+            let text = f["telex"].as_str().ok_or_else(|| input_error("telex"))?;
+            let parsed = v2::parse_telex(text, &limits).map_err(|e| error(v2::Error::Telex(e)))?;
             let wire = encode(&parsed.into())?;
             let stream = decode(&wire)?;
-            let telex = v2::write_telex_with_fields(&stream, nodes, &fields, &limits)?;
+            let telex =
+                v2::write_telex_with_fields(&stream, nodes, &fields, &limits).map_err(error)?;
             Ok(json!({"bytes_hex":hex(&wire),"telex":telex}))
         }
-        _ => Err(v2::Error::Input("operation")),
+        _ => Err(input_error("operation")),
     }
 }
 
@@ -262,8 +304,7 @@ fn film_diagnostic(error: v2::Error, locate: bool) -> Value {
 
 fn observe(lane: &str, op: &str, f: &Value) -> std::result::Result<Value, Value> {
     if lane == "film" && matches!(op, "decode" | "encode" | "reencode" | "transcode") {
-        return film_observation(op, f)
-            .map_err(|error| film_diagnostic(error, f["locate"] == true));
+        return film_observation(op, f);
     }
     if lane == "telex" && matches!(op, "parse" | "canonicalize" | "diagnostics") {
         return telex_observation(op, f).map_err(|error| {
@@ -283,7 +324,7 @@ fn observe(lane: &str, op: &str, f: &Value) -> std::result::Result<Value, Value>
 fn run(lane: &str, op: &str, f: &Value) -> Result<Value> {
     let nodes = node_mapping(f);
     match op {
-        "diagnostics" if lane == "events" => event_diagnostics(f, nodes),
+        "diagnostics" if lane == "events" => event_diagnostics(f, nodes, &telex_limits(f)?),
         "aes" => {
             let s = from_json(&f["stream"])?;
             v2::validate(&s, nodes, &Default::default()).map_err(|e| e.code())?;
@@ -335,6 +376,44 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_fields_preserve_other_event_diagnostics_and_parents() {
+        let f = json!({"nodes":"tagged","stream":{"events":[
+            {"path":"$.a","kind":"ObjectNode","identity":123,"origin":3},
+            {"path":"$.a.b","kind":"NodeLiteral","identity":false}
+        ]}});
+        let codes = json!([
+            "AES_INVALID_PAYLOAD",
+            "AES_INVALID_PAYLOAD",
+            "AES_INVALID_PAYLOAD",
+            "AES_INVALID_TAG"
+        ]);
+        let report = observe("events", "diagnostics", &f).expect("diagnostics");
+        assert_eq!(report["diagnostic_codes"], codes);
+        assert_eq!(
+            observe("film", "encode", &f).expect_err("invalid events")["diagnostic_codes"],
+            codes
+        );
+        let bad =
+            json!({"stream":{"events":[{"path":"$.x","kind":"StringLiteral","value":false}]}});
+        assert_eq!(
+            observe("events", "diagnostics", &bad).expect("diagnostics")["diagnostic_codes"],
+            json!(["AES_INVALID_PAYLOAD"])
+        );
+    }
+
+    #[test]
+    fn film_rejects_malformed_explicit_profile() {
+        let mut f = json!({"stream":{"events":[],"context":{}}});
+        let implicit = observe("film", "encode", &f).expect("implicit");
+        f["stream"]["context"]["profile"] = json!(COMPLETE_AES_PROFILE);
+        assert_ne!(implicit, observe("film", "encode", &f).expect("explicit"));
+        for value in [json!(42), Value::Null, json!("")] {
+            f["stream"]["context"]["profile"] = value;
+            assert!(observe("film", "encode", &f).is_err());
+        }
+    }
 
     #[test]
     fn film_transcode_preserves_context_and_registered_fields() {

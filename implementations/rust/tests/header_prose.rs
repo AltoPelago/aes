@@ -331,3 +331,111 @@ fn film_registration_is_explicit_for_each_read_and_write() {
         assert_eq!(error.code(), "AES_UNKNOWN_FIELD");
     }
 }
+
+#[test]
+fn raw_descriptor_components_cannot_bypass_native_validation() {
+    let limits = TelexLimits::default();
+    let fields = &["x.example.note"];
+    let mut stream = v2::read_telex("telex.aes=2\n", Nodes::Tagged, &limits).expect("empty");
+    for component in ["generics", "clarifiers"] {
+        for typed in [false, true] {
+            let mut raw = vec![
+                ("path".into(), "$.a".into()),
+                ("kind".into(), "ObjectNode".into()),
+                ("x.example.note".into(), "abc".into()),
+                (component.into(), "bad".into()),
+            ];
+            if typed {
+                raw.push(("datatype".into(), "custom".into()));
+            }
+            stream.records = vec![aes::TelexRecord::new(raw)];
+            for nodes in [Nodes::Tagged, Nodes::Indexed] {
+                assert_eq!(
+                    v2::write_telex_with_fields(&stream, nodes, fields, &limits)
+                        .expect_err("raw components")
+                        .code(),
+                    "AES_DATATYPE_COMPONENTS"
+                );
+                assert_eq!(
+                    v2::write_film_with_fields(
+                        &stream,
+                        nodes,
+                        fields,
+                        &Default::default(),
+                        &limits
+                    )
+                    .expect_err("raw components")
+                    .code(),
+                    "AES_DATATYPE_COMPONENTS"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn film_extension_sorting_shares_the_sizing_plan_budget() {
+    let limits = TelexLimits::default();
+    let nodes = Nodes::Tagged;
+    let mut stream = v2::read_telex("telex.aes=2\n", nodes, &limits).expect("empty");
+    let keys: Vec<_> = ('a'..='z').rev().map(|key| format!("x.a.{key}")).collect();
+    let names: Vec<_> = keys.iter().map(String::as_str).collect();
+    let mut raw = vec![
+        ("path".into(), "$.a".into()),
+        ("kind".into(), "ObjectNode".into()),
+    ];
+    raw.extend(keys.iter().map(|name| (name.clone(), String::new())));
+    stream.records.push(aes::TelexRecord::new(raw.clone()));
+    let encode = |budget| {
+        v2::write_film_with_fields(
+            &stream,
+            nodes,
+            &names,
+            &film::FilmLimits {
+                max_buffered_bytes: budget,
+                ..Default::default()
+            },
+            &limits,
+        )
+    };
+    let wire = encode(usize::MAX).expect("encode");
+    let scratch =
+        std::mem::size_of::<usize>() + std::mem::size_of::<&(String, String)>() * names.len();
+    // On 32-bit platforms the wire payload itself dominates sort storage.
+    if scratch > wire.len() {
+        assert_eq!(encode(scratch).expect("inclusive"), wire);
+        assert_eq!(
+            encode(scratch - 1).expect_err("scratch").code(),
+            "FILM_LIMIT_EXCEEDED"
+        );
+    }
+    let sorted = v2::read_film_with_fields(&wire, nodes, &names, &Default::default(), &limits)
+        .expect("canonical extensions");
+    assert_eq!(sorted.records[0].get("x.a.z"), Some(""));
+    raw.push(("x.a.a".into(), "twice".into()));
+    stream.records[0] = aes::TelexRecord::new(raw);
+    assert_eq!(
+        v2::write_film_with_fields(&stream, nodes, &names, &Default::default(), &limits)
+            .expect_err("duplicate")
+            .code(),
+        "AES_INVALID_EVENT"
+    );
+}
+
+#[test]
+fn complete_heads_check_the_parent_before_placement() {
+    let codes = |path| {
+        event_codes(
+            COMPLETE_AES_PROFILE,
+            Nodes::Indexed,
+            &[("path", path), ("kind", "NodeHead"), ("value", "tag")],
+        )
+    };
+    assert_eq!(codes("$.n.k"), ["AES_MISSING_PARENT"]);
+    assert_eq!(codes("$.n[0]"), ["AES_MISSING_PARENT"]);
+    assert_eq!(
+        codes("$[0]"),
+        ["AES_INVALID_NODE_HEAD", "AES_MISSING_PARENT"]
+    );
+    assert_eq!(codes("$.n"), ["AES_INVALID_NODE_HEAD"]);
+}

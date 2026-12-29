@@ -3455,6 +3455,16 @@ fn prepare_event_candidates_into<R: RecordView>(
         // though both physical decoders reject duplicate names.
         let mut names = HashSet::new();
         event.visit_fields(&mut |field, _| {
+            if nodes.is_some() && matches!(field, "generics" | "clarifiers") {
+                diagnostics.push(
+                    Diagnostic::new(
+                        "AES_DATATYPE_COMPONENTS",
+                        "Datatype components must be structured",
+                    )
+                    .at_record(index, address)
+                    .with_field(field),
+                );
+            }
             if nodes.is_some() && !names.insert(field) {
                 diagnostics.push(
                     Diagnostic::new("AES_INVALID_EVENT", "Duplicate event field")
@@ -3678,7 +3688,8 @@ fn prepare_event_candidates_into<R: RecordView>(
                     profile == PARTIAL_AES_PROFILE && address_field == Some(AddressField::Path);
                 if indexed
                     && kind == Some("NodeHead")
-                    && (!partial_body || event.contains("value"))
+                    && partial_body
+                    && event.contains("value")
                     && details.is_some_and(|path| {
                         path.last().map(|segment| segment.kind) != Some(Segment::Index)
                     })
@@ -4774,10 +4785,13 @@ fn validate_complete_stream<R: RecordView>(
         };
         let path = candidate_address(records, candidate);
         let head = indexed_nodes && records[candidate.index].get("kind") == Some("NodeHead");
-        if head && details.last().map(|segment| segment.kind) != Some(Segment::Index) {
-            continue; // Already diagnosed during local validation.
-        }
         if details.len() == 1 {
+            if head {
+                diagnostics.push(
+                    Diagnostic::new("AES_INVALID_NODE_HEAD", "A head requires a node parent")
+                        .at_record(candidate.index, path),
+                );
+            }
             if details.first().map(|segment| segment.kind) != Some(Segment::Member) {
                 diagnostics.push(
                     Diagnostic::new(
@@ -4818,9 +4832,9 @@ fn validate_complete_stream<R: RecordView>(
             continue;
         };
         let parent_kind = records[parent.index].get("kind");
+        // Complete planes resolve the parent before testing head placement.
         if indexed_nodes
-            && segment == Segment::Index
-            && (parent_kind == Some("NodeLiteral")) != head
+            && (segment == Segment::Index && parent_kind == Some("NodeLiteral")) != head
         {
             diagnostics.push(
                 Diagnostic::new(
