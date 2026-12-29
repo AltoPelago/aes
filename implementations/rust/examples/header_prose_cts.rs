@@ -150,8 +150,8 @@ fn portable_report(
         limits,
     );
     if !codes.is_empty() {
-        // Conversion drops non-string scalars. They are malformed, not
-        // absent. Keep independent diagnostics and the parent relationship.
+        // Suppress only conversion artifacts for non-string scalars.
+        // Presence, ordering and independent validation still apply.
         let rows: Vec<_> = input["events"]
             .as_array()
             .expect("checked events")
@@ -163,7 +163,9 @@ fn portable_report(
                 return true;
             };
             match diagnostic.code {
-                "AES_MISSING_ADDRESS" => !row.contains_key("path") && !row.contains_key("header"),
+                "AES_INVALID_PATH" => row.get("path").is_none_or(Value::is_string),
+                "AES_INVALID_HEADER_PATH" => row.get("header").is_none_or(Value::is_string),
+                "AES_INVALID_SPAN" => row.get("span").is_none_or(Value::is_string),
                 "AES_MISSING_FIELD" => !row.contains_key("kind"),
                 "AES_MISSING_VALUE" => !row.contains_key("value"),
                 "AES_INVALID_TAG" => row.get("tag").is_none_or(Value::is_string),
@@ -376,6 +378,31 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_scalars_still_select_planes_and_require_provenance() {
+        for (path, header) in [(json!("$.a"), json!(42)), (json!(42), json!("$.b"))] {
+            let f = json!({"stream":{"events":[
+                {"path":path,"kind":"ObjectNode","span":false},
+                {"header":header,"kind":"ListNode"}
+            ]}});
+            let expected = json!([
+                "AES_HEADER_ORDER",
+                "AES_HEADER_REQUIRES_PROJECTION",
+                "AES_INVALID_PAYLOAD",
+                "AES_INVALID_PAYLOAD",
+                "AES_SPAN_REQUIRES_ORIGIN"
+            ]);
+            assert_eq!(
+                observe("events", "diagnostics", &f).expect("report")["diagnostic_codes"],
+                expected
+            );
+            assert_eq!(
+                observe("film", "encode", &f).expect_err("invalid")["diagnostic_codes"],
+                expected
+            );
+        }
+    }
 
     #[test]
     fn malformed_address_does_not_create_a_parent_or_a_duplicate() {
