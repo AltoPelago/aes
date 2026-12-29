@@ -158,9 +158,112 @@ encoding.
 | `max_reference_depth` | reference-resolution chain depth |
 | `max_materialized_weight` | cumulative value weight materialized by clone/reference expansion |
 
-Reference depth is zero before dereferencing a clone. A direct clone target has
-depth `1`; each clone encountered while materializing that target adds one.
+### Reference depth
 
+Aeonic Limits owns the shared reference traversal policy. The default
+`processing.max_reference_depth` is **64**, inclusive. Trusted consumer
+configuration can raise or lower it, subject to implementation safety ceilings.
+AEOS calls the corresponding endpoint budget `max_reference_resolution_steps`.
+Resolution and materialization APIs may expose `maxReferenceDepth` or
+`max_reference_depth`.
+
+Depth starts at zero. Each clone or pointer actually followed adds one on
+the current branch. Copying a symbolic reference, checking target existence,
+visiting structural children and retaining a SANSA address consume no hops.
+Returning from a branch restores the previous depth. Cached results count
+their full logical depth regardless of evaluation order. A budget of zero
+permits symbolic preservation but no dereferencing.
+
+For `a = 1, b = ~a, c = ~b, d = [~c, ~c]`, expanding either item of `d`
+requires three hops, even if `b` and `c` were already resolved. The maximum
+depth is three. Validating only the endpoint of a reference to a container
+stops at that container. Recursively expanding its children continues from
+the depth reached on that branch.
+
+Report budget exhaustion as a processing diagnostic. It does not invalidate
+the source or prevent a symbolic projection. Recursive expansion must also
+detect cycles on the active branch, including re-entry through an enclosing
+container. Reuse on separate branches is allowed.
+
+### Materialized weight
+
+**Development decision for the next policy revision.** One unit corresponds
+to one record under the applicable portable AES event model for a structural
+occurrence actually produced by reference expansion. Implementations can
+calculate this weight without constructing an intermediate AES stream.
+
+Charge each such occurrence once, including empty containers and each
+attribute entry actually copied. In the tagged mapping a node and its tag
+constitute one record. Datatype fields, identities, anonymous value wrappers,
+attribute namespaces and output-specific wrappers add no separate units.
+The expanded root counts even when it occupies the original reference address.
+Exclude the reference token it replaces and unchanged authored structure.
+Nested expansion contributes only the occurrences it produces at each
+destination. Charge independent copies separately, including cache hits.
+
+Reserve the selected expansion at the receiving path before making the
+copy. A failed reservation consumes no weight. If the receiver's attributes
+also contain references, a clone in its value takes priority. Process sibling
+attributes in source order, using record order for portable input.
+For `a={x=1}, b@{q=~a}=~a`, a budget of two covers the value of `b`.
+Report exhaustion at `$.b.@.q`.
+
+For partial projections, validate the complete source before selection.
+Charge only the occurrences materialized by expansion in the selected
+result, including the ancestor containers materialized within the clone.
+Count repeated selections and shared ancestors once at each destination.
+Skip unselected branches during expansion. For `copy = ~product`, selecting
+only `$.copy.details.color` costs three units when the result contains the
+two cloned objects and the color value. Also selecting the sibling
+`$.copy.details.stock` adds one unit for its scalar value.
+
+Selecting only an attribute does not materialize its owner's value.
+Charge the copied attribute and any materialized ancestors within the
+expansion. An omitted owner and JSON wrappers used solely to carry metadata
+cost zero. For `product = {weight@{unit="kg"}=3}, copy = ~product`,
+selecting `$.copy.weight.@.unit` costs two units (the copied object and
+the unit). For `weights = [1, @{unit="kg"}:number = 3], copy = ~weights`,
+selecting `$.copy[1].@.unit` costs one unit. The list and item are both
+omitted. The source index in `@sourceItems` costs nothing.
+
+Apply the same structural, selection and expansion rules recursively to
+attribute values, including objects, lists, tuples, nodes and nested
+attributes. Entering an attribute namespace neither resets the cumulative
+weight nor adds a unit. For `product = {weight@{measure@{verified=true} =
+{unit="kg", precision=2}}=3}, copy = ~product`, selecting
+`$.copy.weight.@.measure` costs five units (copy, measure, its two members
+and verified). Selecting only `$.copy.weight.@.measure.@.verified` costs
+two (copy and verified). Both omitted owners cost zero.
+
+For `a = 1, b = [~a, ~a], c = [~b, ~b]`, the two scalar copies in `b` cost
+two. The two copied lists and four scalar copies in `c` cost six. The total
+is eight.
+
+For all bindings, `~` copies the target value. The receiver keeps its
+own attributes. Attributes of bindings inside the copied value travel with
+those bindings. For `product@{source="scale"} = {weight@{unit="kg"}=3}`,
+`~product` costs three units (object, weight and unit), while
+`~product.weight` costs one. Neither inherits the target binding's own
+attributes. A consumer may offer an explicit operation to duplicate a full
+occurrence and must count any additional attributes it copies.
+
+Cloning a node directly copies its intrinsic tag and ordered children.
+The target node's own attributes stay on the original binding. For
+`buttons = [<pill@{id="main"}("Go")>]`, `~buttons[0]` costs two units
+(node and child). Cloning `~buttons` costs four (list, node, id and child)
+because the node binding is inside the list. An attribute authored on
+the receiver adds no clone weight of its own. Charge any reference
+expansion within that attribute independently.
+
+For example, finalized JSON places attributes according to the materialized
+kind. With `<pill@{id="primary"}("Go")>` and `copy@{id="secondary"} = ~pill`,
+the materialized node at `copy` carries `{"id":"secondary"}` inline under
+`@`. Do not duplicate it in the enclosing object's metadata. The clone
+still costs two units. Moving receiver metadata into the JSON node creates
+no extra AES occurrence. An omitted indexed item keeps the existing
+`@sourceItems` convention for selected attributes.
+
+**Published v1.0.0 accounting.**
 Materialized weight counts concrete represented leaves produced by clone
 expansion. Scalar values and pointer references each weigh `1`; an AEON node
 head also weighs `1`. Object, list, and tuple wrapper nodes weigh `0`, while
