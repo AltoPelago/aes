@@ -9,7 +9,26 @@ package, `@altopelago/aeon-aes`, is released from the
 Package versions are independent of the AES event-contract, Telex wire-format,
 Film wire-format, and CTS snapshot versions. See [VERSIONING.md](./VERSIONING.md).
 
-## Next Rust release
+## 0.6.0-rc.1 Rust provider preparation
+
+Use Rust 1.93.1 and run `npm run package:rust` from a clean checkout.
+Stage the resulting crate by checksum in an isolated Cargo registry.
+Use the [paired CTS inputs](https://github.com/aeonite-org/aeonite-cts/blob/23a880ddbee5c43a562585a6753ad7ec13b80fd9/docs/protocol/v2/snapshots.md)
+with the pinned specification revision. The JavaScript package stays
+private. Keep historical claims tied to the original source revision.
+
+Build a clean external consumer with the exact dependency
+`altopelago-aes-telex = "=0.6.0-rc.1"`. Check the resolved source and checksum
+in its lockfile. Run the registry smoke program in the Rust publish workflow.
+Build the CTS example and its support module outside the checkout against
+that same registry dependency. Follow the [snapshot commands](conformance/README.md#header-and-prose-snapshot-candidates)
+for each provider. Require 149 Events, 145 Telex and 224 Film matches
+with zero skips per provider. Measure the 20 structural integrity cases
+separately from the GP checks. Cross-read both directions before adoption.
+
+Select the node model and wire edition explicitly. Do not enable durable
+writers or issue declarations from this rehearsal. After approval, repeat
+the checks against the actual registry artifact before downstream release.
 
 Verify the canonical document mapping with both Telex and Film. The ordinary
 decoder, path arena and candidate codecs must agree on plane-relative member

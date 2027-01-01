@@ -1,5 +1,15 @@
 # Rust Telex reference implementation
 
+## 0.6.0-rc.1 candidate
+
+Use the `v2` module for revised Events, Telex 2 and Film 2. Set
+`v2::Nodes::Tagged` or `v2::Nodes::Indexed` to match the application
+binding. Choose `aeon.document.v1` when the header matters. A partial
+body alone cannot establish header absence. A prose literal requires a
+v2-capable reader and writer. A version mismatch must stop the exchange.
+
+## Earlier Telex release
+
 Version 0.5.0 switches ordinary Rust Telex validation to the revised v1
 header mapping. `header=$.poem` names the `poem` header member; the former
 `header=$.["aeon:poem"]` spelling names a distinct literal member under this

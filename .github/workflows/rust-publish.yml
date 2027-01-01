@@ -187,34 +187,51 @@ jobs:
                   .expect("published crate should decode tagged nodes");
               assert_eq!(restored, tagged_stream);
 
+              use aes_telex::v2::{self, Events, Nodes};
+              let revised = "telex.aes=2\nprojection=aeon.document.v1\n\nheader=$.title\nkind=ProseLiteral\nvalue=Header\n\npath=$.title\nkind=StringLiteral\nvalue=Body\n";
+              let stream = v2::read_telex(revised, Nodes::Tagged, &telex_limits).unwrap();
+              let events = Events::import(stream, Nodes::Tagged, &telex_limits).unwrap();
+              let bytes = v2::write_film(events.stream(), Nodes::Tagged, &film_limits, &telex_limits).unwrap();
+              let restored = v2::read_film(&bytes, Nodes::Tagged, &film_limits, &telex_limits).unwrap();
+              assert_eq!(restored, events.export());
+              assert_eq!(v2::write_telex(&restored, Nodes::Tagged, &telex_limits).unwrap(), revised);
+              assert!(parse_telex(revised).is_err());
+              assert!(v2::read_telex("telex.aes=1\n\n", Nodes::Tagged, &telex_limits).is_err());
+
+              assert_eq!(telex_limits.max_generic_depth, 2);
               let depth_zero = TelexLimits {
                   max_generic_depth: 0,
                   ..TelexLimits::default()
               };
+              let depth_one = TelexLimits {
+                  max_generic_depth: 1,
+                  ..TelexLimits::default()
+              };
               for datatype in ["list<int>", "list<custom[2]>"] {
                   let stream = typed_stream(datatype);
-                  let bytes = encode_film_with_limits(&stream, &[], &film_limits, &depth_zero)
-                      .expect("leaf generic must encode at logical depth zero");
-                  let decoded = decode_film_with_limits(&bytes, &[], &film_limits, &depth_zero)
-                      .expect("leaf generic must decode at logical depth zero");
+                  assert!(encode_film_with_limits(&stream, &[], &film_limits, &depth_zero).is_err());
+                  let bytes = encode_film_with_limits(&stream, &[], &film_limits, &depth_one)
+                      .expect("leaf generic must encode at logical depth one");
+                  let decoded = decode_film_with_limits(&bytes, &[], &film_limits, &depth_one)
+                      .expect("leaf generic must decode at logical depth one");
                   assert_eq!(decoded, stream);
               }
 
               let nested = typed_stream("list<list<int>>");
-              assert!(encode_film_with_limits(&nested, &[], &film_limits, &depth_zero).is_err());
+              assert!(encode_film_with_limits(&nested, &[], &film_limits, &depth_one).is_err());
               let bytes = encode_film_with_limits(
                   &nested, &[], &film_limits, &TelexLimits::default(),
               )
               .expect("nested generics must encode with the default limit");
-              let error = decode_film_with_limits(&bytes, &[], &film_limits, &depth_zero)
-                  .expect_err("logical depth one must be rejected at a maximum of zero");
+              let error = decode_film_with_limits(&bytes, &[], &film_limits, &depth_one)
+                  .expect_err("logical depth two must be rejected at a maximum of one");
               assert_eq!(error.code, "FILM_AES_INVALID");
               assert_eq!(error.diagnostics.len(), 1);
               let diagnostic = &error.diagnostics[0];
               assert_eq!(diagnostic.code, "AES_LIMIT_EXCEEDED");
               assert_eq!(diagnostic.counter, Some("max_generic_depth"));
-              assert_eq!(diagnostic.observed, Some(1));
-              assert_eq!(diagnostic.limit, Some(0));
+              assert_eq!(diagnostic.observed, Some(2));
+              assert_eq!(diagnostic.limit, Some(1));
           }
           EOF
           for attempt in $(seq 1 12); do
