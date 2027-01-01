@@ -67,7 +67,7 @@
     "claim_sets": [
       {
         "implementation": "rust",
-        "implementation_version": "0.5.0",
+        "implementation_version": "0.6.0-rc.1",
         "claims": [
           {
             "surface": "events",

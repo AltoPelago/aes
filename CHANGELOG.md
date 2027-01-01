@@ -4,6 +4,18 @@ Notable changes to the public AES reference repository are documented here.
 Contract versions, CTS snapshots, and implementation/package versions remain
 independent as described in [VERSIONING.md](./VERSIONING.md).
 
+## 0.6.0-rc.1 - 2027-01-01
+
+- Stage the Rust provider for revised AEON headers and prose. Use the
+  explicit `v2` API for Events, Telex 2 and Film 2. Select indexed or tagged
+  nodes at the binding. Preserve header and payload addresses independently,
+  including literal `aeon:` prefixes, and retain prose and omitted datatypes.
+- Film readers now use plane-relative header names. Review historical data
+  with its original readers before migrating. Keep v1 carrier selection
+  explicit and reject mismatched editions.
+- Retain the private JavaScript reference and historical claim pins.
+  The new snapshot runs are release checks only.
+
 ## 0.5.0 - 2026-12-22
 
 - Switch ordinary Rust Telex validation and writing to the revised v1 header
